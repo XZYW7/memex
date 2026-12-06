@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 import 'package:memex/ui/main_screen/widgets/share_intent_handler.dart';
@@ -13,6 +14,16 @@ void main() {
     SharedPreferences.setMockInitialValues({'language': 'en'});
     await UserStorage.initL10n();
     await UserStorage.resetLLMConfigs();
+  });
+
+  test('desktop initialization does not call mobile share plugins', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final handler = _handler();
+
+    handler.init();
+    await Future<void>.delayed(Duration.zero);
+    handler.dispose();
   });
 
   test('shared document files are routed to import without model config',

@@ -1,4 +1,6 @@
 import 'package:memex/domain/models/library_document.dart';
+import 'package:memex/data/services/peer_sync/peer_sync_service.dart';
+import 'package:memex/data/services/peer_sync/peer_sync_engine.dart';
 import 'package:memex/data/repositories/library_home_repository.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -92,6 +94,29 @@ import 'package:memex/domain/models/character_editor.dart';
 
 /// Local data service for Memex. Handles all data operations via local storage (FileSystemService, DB).
 class MemexRouter {
+  Future<Result<PeerSyncState?>> loadPeerSync() => runResult(() async {
+    final userId = await UserStorage.getUserId();
+    return userId == null ? null : PeerSyncService.instance.load(userId);
+  });
+
+  Future<Result<PeerSyncState>> pairPeerSync(String code) => runResult(() async {
+    final userId = await UserStorage.getUserId();
+    if (userId == null) throw StateError('No local account');
+    return PeerSyncService.instance.pair(userId, code);
+  });
+
+  Future<Result<void>> forgetPeerSync() => runResultVoid(() async {
+    final userId = await UserStorage.getUserId();
+    if (userId != null) await PeerSyncService.instance.forget(userId);
+  });
+
+  Future<Result<PeerSyncReport?>> syncPeer({bool automatic = false}) => runResult(() async {
+    final userId = await UserStorage.getUserId();
+    if (userId == null || await PeerSyncService.instance.load(userId) == null) return null;
+    await _ensureInitialized();
+    return PeerSyncService.instance.sync(userId, automatic: automatic);
+  });
+
   static final MemexRouter _instance = MemexRouter._();
   factory MemexRouter() => _instance;
 

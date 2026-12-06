@@ -20,6 +20,7 @@ import 'package:memex/data/services/openai_auth_service.dart';
 import 'package:memex/data/services/gemini_auth_service.dart';
 import 'package:memex/domain/models/task_exceptions.dart';
 import 'package:memex/llm_client/codex_responses_client.dart';
+import 'package:memex/llm_client/deepseek_client.dart';
 import 'package:memex/llm_client/gemini_oauth_client.dart';
 import 'package:memex/data/services/avatar_media_service.dart';
 
@@ -39,6 +40,18 @@ enum StorageLocation {
 
 /// User storage: userId persistence and per-user workspace storage preference.
 class UserStorage {
+  /// Pairing secrets and sync baselines are scoped to the current local account.
+  static Future<String?> peerSyncState(String userId) async =>
+      (await sharedPrefs()).getString('peerSync.v1.$userId');
+
+  static Future<void> savePeerSyncState(String userId, String? state) async {
+    final prefs = await sharedPrefs();
+    final success = state == null
+        ? await prefs.remove('peerSync.v1.$userId')
+        : await prefs.setString('peerSync.v1.$userId', state);
+    if (!success) throw StateError('Unable to save paired device');
+  }
+
   static const _libraryPinsPrefix = 'library.pins.';
   static const _libraryHiddenPrefix = 'library.hidden.';
   static const _libraryVisitsPrefix = 'library.visits.';
@@ -952,11 +965,17 @@ class UserStorage {
           proxyUrl: proxyUrl,
         );
         break;
+      case LLMConfig.typeDeepSeek:
+        client = DeepSeekClient(
+          apiKey: llmConfig.getEffectiveApiKey(),
+          baseUrl: llmConfig.baseUrl,
+          proxyUrl: proxyUrl,
+        );
+        break;
       // Providers compatible with OpenAI Chat Completions
       case LLMConfig.typeKimi:
       case LLMConfig.typeQwen:
       case LLMConfig.typeZhipu:
-      case LLMConfig.typeDeepSeek:
       case LLMConfig.typeOpenRouter:
       case LLMConfig.typeOllama:
       case LLMConfig.typeMemex:

@@ -9,6 +9,57 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
+  String get peerSyncTitle => 'Wi-Fi device sync';
+
+  @override
+  String get peerSyncDescription =>
+      'Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper and paste it below. Diary content is encrypted during transfer.';
+
+  @override
+  String get peerSyncPairingCode => 'PC pairing code';
+
+  @override
+  String get peerSyncInvalidCode =>
+      'Unable to save pairing. Check the code and local network address.';
+
+  @override
+  String get peerSyncPair => 'Save pairing';
+
+  @override
+  String get peerSyncPaired => 'Paired computer';
+
+  @override
+  String get peerSyncPairedDevices =>
+      'Synchronize diary cards with your computer';
+
+  @override
+  String get peerSyncAutomatic =>
+      'Sync runs when this app opens or returns to the foreground. Keep the PC sync helper running.';
+
+  @override
+  String get peerSyncNow => 'Sync now';
+
+  @override
+  String get peerSyncForget => 'Disconnect this computer';
+
+  @override
+  String get peerSyncFailed =>
+      'Sync failed. Check that both devices are on the same network, the PC sync helper is running, and the pairing code is current. Collections over 8 MiB are not yet supported.';
+
+  @override
+  String peerSyncResult(int uploaded, int downloaded, int conflicts) {
+    return 'Uploaded $uploaded, received $downloaded, conflicts $conflicts.';
+  }
+
+  @override
+  String get peerSyncConflicts =>
+      'Conflicting cards were kept on their original devices. Resolve them on the PC before syncing again. Locally removed cards are not automatically restored.';
+
+  @override
+  String get peerSyncScope =>
+      'This version syncs diary card text, card layouts and metadata. Attachment files, chat history and knowledge-base documents are not transferred. Physical deletions are not propagated. It syncs on opening or resuming the app, not continuously in the background.';
+
+  @override
   String get chatThinkingMessage => 'Pensando…';
 
   @override

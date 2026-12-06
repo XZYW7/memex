@@ -129,6 +129,90 @@ abstract class AppLocalizations {
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant')
   ];
 
+  /// No description provided for @peerSyncTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi device sync'**
+  String get peerSyncTitle;
+
+  /// No description provided for @peerSyncDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper and paste it below. Diary content is encrypted during transfer.'**
+  String get peerSyncDescription;
+
+  /// No description provided for @peerSyncPairingCode.
+  ///
+  /// In en, this message translates to:
+  /// **'PC pairing code'**
+  String get peerSyncPairingCode;
+
+  /// No description provided for @peerSyncInvalidCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to save pairing. Check the code and local network address.'**
+  String get peerSyncInvalidCode;
+
+  /// No description provided for @peerSyncPair.
+  ///
+  /// In en, this message translates to:
+  /// **'Save pairing'**
+  String get peerSyncPair;
+
+  /// No description provided for @peerSyncPaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired computer'**
+  String get peerSyncPaired;
+
+  /// No description provided for @peerSyncPairedDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Synchronize diary cards with your computer'**
+  String get peerSyncPairedDevices;
+
+  /// No description provided for @peerSyncAutomatic.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync runs when this app opens or returns to the foreground. Keep the PC sync helper running.'**
+  String get peerSyncAutomatic;
+
+  /// No description provided for @peerSyncNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync now'**
+  String get peerSyncNow;
+
+  /// No description provided for @peerSyncForget.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect this computer'**
+  String get peerSyncForget;
+
+  /// No description provided for @peerSyncFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync failed. Check that both devices are on the same network, the PC sync helper is running, and the pairing code is current. Collections over 8 MiB are not yet supported.'**
+  String get peerSyncFailed;
+
+  /// No description provided for @peerSyncResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploaded {uploaded}, received {downloaded}, conflicts {conflicts}.'**
+  String peerSyncResult(int uploaded, int downloaded, int conflicts);
+
+  /// No description provided for @peerSyncConflicts.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflicting cards were kept on their original devices. Resolve them on the PC before syncing again. Locally removed cards are not automatically restored.'**
+  String get peerSyncConflicts;
+
+  /// No description provided for @peerSyncScope.
+  ///
+  /// In en, this message translates to:
+  /// **'This version syncs diary card text, card layouts and metadata. Attachment files, chat history and knowledge-base documents are not transferred. Physical deletions are not propagated. It syncs on opening or resuming the app, not continuously in the background.'**
+  String get peerSyncScope;
+
   /// No description provided for @chatThinkingMessage.
   ///
   /// In en, this message translates to:

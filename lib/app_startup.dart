@@ -5,11 +5,12 @@ Future<void> initializeStartupServices({
   required Future<void> Function() initWorkmanager,
   required Future<void> Function() initAgentBridge,
   required Future<void> Function() startLocalServer,
+  bool enableMobileServices = true,
 }) async {
   await initL10n();
   await Future.wait<void>([
-    initWorkmanager(),
-    initAgentBridge(),
+    if (enableMobileServices) initWorkmanager(),
+    if (enableMobileServices) initAgentBridge(),
     startLocalServer(),
   ]);
 }

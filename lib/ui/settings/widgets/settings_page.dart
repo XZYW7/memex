@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:memex/ui/settings/widgets/peer_sync_screen.dart';
+import 'package:memex/ui/settings/view_models/peer_sync_viewmodel.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:memex/config/app_flavor.dart';
 import 'package:memex/ui/app_lock/widgets/app_lock_settings_page.dart';
@@ -404,6 +406,19 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ],
+          const SizedBox(height: 16),
+          Card(child: ListTile(
+            leading: const Icon(Icons.devices),
+            title: Text(UserStorage.l10n.peerSyncTitle),
+            subtitle: Text(UserStorage.l10n.peerSyncPairedDevices),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final viewModel = PeerSyncViewModel(router: MemexRouter());
+              await Navigator.push(context, MaterialPageRoute(
+                builder: (_) => PeerSyncScreen(viewModel: viewModel)));
+              viewModel.dispose();
+            },
+          )),
           // Data Storage (iOS only — Android has no storage options to choose)
           if (Platform.isIOS) ...[
             const SizedBox(height: 16),

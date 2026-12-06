@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:logging/logging.dart';
 import 'package:share_handler/share_handler.dart';
+import 'package:memex/config/platform_capabilities.dart';
 
 import 'package:memex/data/services/backup_import_intent_service.dart';
 import 'package:memex/data/services/backup_service.dart';
@@ -48,6 +49,7 @@ class ShareIntentHandler {
   });
 
   void init() {
+    if (!PlatformCapabilities.isMobile) return;
     final handler = ShareHandlerPlatform.instance;
 
     // Handle initial shared media when app is launched from share
@@ -216,9 +218,8 @@ class ShareIntentHandler {
       if (filePaths.isNotEmpty) {
         onSharedDraft(
           SharedDraft(
-            images: filePaths
-                .map((path) => XFile(path))
-                .toList(growable: false),
+            images:
+                filePaths.map((path) => XFile(path)).toList(growable: false),
           ),
         );
       }

@@ -9,6 +9,53 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get peerSyncTitle => 'Wi-Fi 设备同步';
+
+  @override
+  String get peerSyncDescription =>
+      '手机和电脑连接同一网络后，从 Memex PC 同步助手复制配对码并粘贴到下方。日记内容在传输时会加密。';
+
+  @override
+  String get peerSyncPairingCode => '电脑配对码';
+
+  @override
+  String get peerSyncInvalidCode => '配对保存失败，请检查配对码和局域网地址。';
+
+  @override
+  String get peerSyncPair => '保存配对';
+
+  @override
+  String get peerSyncPaired => '已配对电脑';
+
+  @override
+  String get peerSyncPairedDevices => '与电脑同步日记卡片';
+
+  @override
+  String get peerSyncAutomatic => '打开应用或回到前台时会自动同步，请保持电脑同步助手运行。';
+
+  @override
+  String get peerSyncNow => '立即同步';
+
+  @override
+  String get peerSyncForget => '断开电脑配对';
+
+  @override
+  String get peerSyncFailed =>
+      '同步失败。请确认手机和电脑处于同一网络、电脑同步助手正在运行，且配对码仍有效。目前暂不支持超过 8 MiB 的卡片集合。';
+
+  @override
+  String peerSyncResult(int uploaded, int downloaded, int conflicts) {
+    return '已上传 $uploaded 条，接收 $downloaded 条，冲突 $conflicts 条。';
+  }
+
+  @override
+  String get peerSyncConflicts => '冲突卡片已保留在各自设备上，请在电脑端处理后再同步。本地已移除的卡片不会被自动恢复。';
+
+  @override
+  String get peerSyncScope =>
+      '当前同步日记卡片的文字、卡片布局和元数据。附件文件、聊天记录和知识库文档尚未传输；物理删除暂不传播。自动同步在打开应用或回到前台时触发，不会在后台持续运行。';
+
+  @override
   String get chatThinkingMessage => '正在思考…';
 
   @override

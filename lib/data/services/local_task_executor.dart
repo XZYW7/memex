@@ -11,6 +11,7 @@ import 'package:memex/db/app_database.dart';
 import 'package:memex/domain/models/task_exceptions.dart';
 import 'package:memex/utils/logger.dart';
 import 'package:memex/utils/network_reachability.dart';
+import 'package:uuid/uuid.dart';
 
 /// Context for task execution
 class TaskContext {
@@ -862,11 +863,8 @@ class LocalTaskExecutor {
         TaskDependency.waitForCompletion(taskId),
     ];
 
-    // We use a manual UUID or let Drift handle it?
-    // Our schema defined ID as Text. Drift doesn't auto-generate Text IDs usually.
-    // So we generate one.
-    final taskId =
-        DateTime.now().microsecondsSinceEpoch.toString(); // Simple ID for now
+    // Wall-clock resolution is not enough to distinguish rapid queue inserts.
+    final taskId = const Uuid().v4();
 
     await _db.into(_db.tasks).insert(
           TasksCompanion.insert(
@@ -1071,7 +1069,7 @@ class LocalTaskExecutor {
         return (id: existing.id, rescheduled: true);
       }
 
-      final taskId = DateTime.now().microsecondsSinceEpoch.toString();
+      final taskId = const Uuid().v4();
       await _db.into(_db.tasks).insert(
             TasksCompanion.insert(
               id: taskId,
@@ -1454,19 +1452,20 @@ class LocalTaskExecutor {
           if (row.read(_db.tasks.id) case final String id)
             id: row.read(_db.tasks.status),
       };
-      final failedIds = deps
+      final unsuccessfulIds = deps
           .where(
             (dependency) =>
                 dependency.condition ==
                     TaskDependencyCondition.requiresSuccess &&
-                statusById[dependency.taskId] == 'failed',
+                (statusById[dependency.taskId] == 'failed' ||
+                    statusById[dependency.taskId] == cancelledTaskStatus),
           )
           .map((dependency) => dependency.taskId)
           .toList();
-      if (failedIds.isNotEmpty) {
+      if (unsuccessfulIds.isNotEmpty) {
         await _failTask(
           task,
-          'Dependency tasks failed: ${failedIds.join(', ')}',
+          'Dependency tasks failed or were cancelled: ${unsuccessfulIds.join(', ')}',
         );
         return false;
       }
@@ -2025,7 +2024,7 @@ class LocalTaskExecutor {
     required Map<String, dynamic> result,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final taskId = DateTime.now().microsecondsSinceEpoch.toString();
+    final taskId = const Uuid().v4();
     final resultStr = jsonEncode(result);
 
     await _db.into(_db.tasks).insert(

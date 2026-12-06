@@ -23,6 +23,20 @@ void main() {
   });
 
   group('LocalTaskExecutor scheduling', () {
+    test('rapid concurrent enqueue operations create distinct tasks', () async {
+      final ids = await Future.wait([
+        for (var i = 0; i < 64; i++)
+          executor.enqueueTask(
+            userId: 'user-a',
+            taskType: 'queued_task',
+            payload: {'index': i},
+          ),
+      ]);
+
+      expect(ids.toSet(), hasLength(64));
+      expect(await db.select(db.tasks).get(), hasLength(64));
+    });
+
     test('getLastTaskByType uses insertion order when createdAt ties',
         () async {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -172,6 +186,45 @@ void main() {
       );
     });
 
+    test('cancelled prerequisites do not leave later tasks blocked', () async {
+      final executedFacts = <String>[];
+      var dependentRan = false;
+      executor.registerHandler('super_agent_chat_turn_task',
+          (_, payload, __) async {
+        executedFacts.add(payload['pre_minted_fact_id'] as String);
+      });
+      executor.registerHandler('dependent_task', (_, __, ___) async {
+        dependentRan = true;
+      });
+      final cancelledId = await executor.enqueueTask(
+        userId: 'user-a',
+        taskType: 'super_agent_chat_turn_task',
+        payload: const {'pre_minted_fact_id': 'deleted-card'},
+      );
+      final dependentId = await executor.enqueueTask(
+        userId: 'user-a',
+        taskType: 'dependent_task',
+        payload: const {},
+        dependencies: [cancelledId],
+      );
+      final nextTurnId = await executor.enqueueTask(
+        userId: 'user-a',
+        taskType: 'super_agent_chat_turn_task',
+        payload: const {'pre_minted_fact_id': 'next-card'},
+        waitFor: [cancelledId, dependentId],
+      );
+
+      expect(await executor.cancelCaptureTasksForFact('deleted-card'), 1);
+      await executor.start(userId: 'user-a');
+      final dependent = await _waitForTaskStatus(db, dependentId, 'failed');
+      await _waitForTaskStatus(db, nextTurnId, 'completed');
+
+      expect(dependentRan, isFalse);
+      expect(dependent.error, contains('cancelled'));
+      expect(dependent.error, contains(cancelledId));
+      expect(executedFacts, ['next-card']);
+    });
+
     test('runs a wait-for-completion task after its predecessor failed',
         () async {
       final executionOrder = <String>[];
@@ -313,7 +366,8 @@ void main() {
       final release = Completer<void>();
       var agentStarted = 0;
       var otherStarted = 0;
-      executor.registerHandler('super_agent_chat_turn_task', (_, __, ___) async {
+      executor.registerHandler('super_agent_chat_turn_task',
+          (_, __, ___) async {
         agentStarted++;
         await release.future;
       });
@@ -348,7 +402,8 @@ void main() {
       final release = Completer<void>();
       var agentStarted = 0;
       var otherStarted = 0;
-      executor.registerHandler('super_agent_chat_turn_task', (_, __, ___) async {
+      executor.registerHandler('super_agent_chat_turn_task',
+          (_, __, ___) async {
         agentStarted++;
         await release.future;
       });

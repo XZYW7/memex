@@ -450,6 +450,29 @@ class FileSystemService {
     });
   }
 
+  /// Compare and write for paired-device imports. The predicate runs inside the
+  /// same card lock as the write, protecting edits made while network I/O ran.
+  Future<bool> compareAndWriteCard(String userId, String cardId, CardData data,
+      {required bool Function(CardData?) matches}) async {
+    final lock = await _getCardLock(userId, cardId);
+    return lock.synchronized(() async {
+      final previous = await readCardFile(userId, cardId);
+      // An unreadable existing file is not a missing card and must survive.
+      if (previous == null &&
+          await _baseService.exists(getCardPath(userId, cardId))) return false;
+      if (!matches(previous)) return false;
+      if (previous != null && jsonEncode(previous.toJson()) == jsonEncode(data.toJson())) {
+        return true;
+      }
+      if (!await _safeWriteCardFileInternal(userId, cardId, data,
+          beforeSnapshot: previous?.toJson(),
+          op: previous == null ? DataChangeOp.insert : DataChangeOp.update)) {
+        throw StateError('Unable to store paired card');
+      }
+      return true;
+    });
+  }
+
   /// Safely write card file (atomic write with lock). For read-modify-write use updateCardFile.
   Future<bool> safeWriteCardFile(
       String userId, String cardId, CardData data) async {

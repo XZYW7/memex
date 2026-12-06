@@ -4,6 +4,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/app_startup.dart';
 
 void main() {
+  test('desktop startup skips mobile bridges and keeps local services',
+      () async {
+    final started = <String>[];
+    await initializeStartupServices(
+      initL10n: () async => started.add('l10n'),
+      initWorkmanager: () async => fail('Workmanager has no desktop plugin'),
+      initAgentBridge: () async => fail('The agent bridge is mobile-only'),
+      startLocalServer: () async => started.add('server'),
+      enableMobileServices: false,
+    );
+
+    expect(started, ['l10n', 'server']);
+  });
+
   test('localization finishes before all three independent services start',
       () async {
     final localized = Completer<void>();

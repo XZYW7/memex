@@ -5,6 +5,7 @@ import 'package:memex/domain/models/agent_definitions.dart';
 import 'package:memex/domain/models/llm_config.dart';
 import 'package:memex/data/services/model_role_config_service.dart';
 import 'package:memex/utils/user_storage.dart';
+import 'package:memex/llm_client/deepseek_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -78,6 +79,7 @@ void main() {
       final resources = await UserStorage.buildLLMResources(config);
 
       expect(resources.client, isA<OpenAIClient>());
+      expect(resources.client, isA<DeepSeekClient>());
       expect(resources.modelConfig.model, 'deepseek-v4-flash');
     });
 

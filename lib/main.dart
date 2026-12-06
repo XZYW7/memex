@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:memex/config/dependencies.dart';
 import 'package:memex/config/app_config.dart';
 import 'package:memex/config/app_flavor.dart';
+import 'package:memex/config/platform_capabilities.dart';
 import 'package:memex/ui/insight/view_models/insight_viewmodel.dart';
 import 'package:memex/ui/knowledge/view_models/knowledge_base_viewmodel.dart';
 import 'package:memex/ui/timeline/view_models/timeline_viewmodel.dart';
@@ -99,6 +100,7 @@ void main() async {
     initWorkmanager: () => Workmanager().initialize(callbackDispatcher),
     initAgentBridge: AgentBackgroundTaskService.instance.initializeNativeBridge,
     startLocalServer: LocalServerService.start,
+    enableMobileServices: PlatformCapabilities.isMobile,
   );
 
   // Cancel legacy pedometer background tasks on iOS without wiping newer
@@ -127,13 +129,15 @@ void main() async {
   );
 
   // Initialize quick actions (app icon long-press shortcuts).
-  const QuickActions quickActions = QuickActions();
-  quickActions.initialize((String shortcutType) {
-    AppActionService.instance.handleAction(
-      shortcutType,
-      source: 'quick_action',
-    );
-  });
+  if (PlatformCapabilities.isMobile) {
+    const QuickActions quickActions = QuickActions();
+    quickActions.initialize((String shortcutType) {
+      AppActionService.instance.handleAction(
+        shortcutType,
+        source: 'quick_action',
+      );
+    });
+  }
   unawaited(AppActionLinkService.instance.initialize());
 
   runApp(
@@ -507,6 +511,10 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         await AppDatabase.init(userId);
       }
       _eventBus.connect();
+
+      // Pairing is opt-in. On launch/resume, synchronize only an already paired
+      // LAN peer; network failures stay retryable in Settings.
+      if (mounted) unawaited(_memexRouter.syncPeer(automatic: true));
 
       // Start onboarding demo on first launch
       if (userId != null) {
@@ -915,6 +923,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   /// 4. If any new data, call API to report aggregated data
   /// 5. On success, update last report date for each type
   Future<void> _checkAndReportHealthData() async {
+    if (!PlatformCapabilities.isMobile) return;
     try {
       _logger.info('=== Starting comprehensive health check ===');
 
@@ -1314,7 +1323,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       final result = await finalizeQuickRecordingTranscript(
         pcmBytes: List<int>.from(_quickPcmBuffer),
         existingText: _quickTranscribedText,
-        transcribeSamples: SpeechTranscriptionService.instance.transcribeSamples,
+        transcribeSamples:
+            SpeechTranscriptionService.instance.transcribeSamples,
       );
       _quickTranscribedText = result.text;
       _quickTranscriptionError = result.error;
@@ -1667,6 +1677,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     }
     // when app enters foreground, ensure event bus is connected
     if (state == AppLifecycleState.resumed) {
+      unawaited(_memexRouter.syncPeer(automatic: true));
       if (!_eventBus.isConnected) {
         _eventBus.connect();
       }
