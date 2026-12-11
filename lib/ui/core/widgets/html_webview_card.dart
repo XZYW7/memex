@@ -1,7 +1,9 @@
 import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
+import 'package:html/dom.dart' as html;
+import 'package:html/parser.dart' as html_parser;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:logging/logging.dart';
 import 'package:memex/utils/logger.dart';
@@ -223,9 +225,29 @@ class _HtmlWebViewCardState extends State<HtmlWebViewCard> {
   final Logger _logger = getLogger('HtmlWebViewCard');
   WebViewController? _controller;
   double _height = 160;
+  String? _desktopText;
   // Layer 2: Flutter MethodChannel
   static const MethodChannel _channel =
       MethodChannel('com.memexlab.memex/webview');
+
+  // webview_flutter does not supply a Windows or Linux backend.
+  bool get _usesDesktopPreview =>
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux;
+
+  String _readDesktopText(String content) {
+    final body = html_parser.parse(content).body;
+    if (body == null) return '';
+    for (final element in body
+        .querySelectorAll('script, style, template, noscript, [hidden]')) {
+      element.remove();
+    }
+    for (final element in body.querySelectorAll(
+        'br, h1, h2, h3, h4, h5, h6, p, li, div, section, article, blockquote, tr, pre')) {
+      element.append(html.Text('\n'));
+    }
+    return body.text.replaceAll(RegExp(r'\n\s*\n'), '\n\n').trim();
+  }
 
   /// Layer 2: disable WebView scrolling via platform channel
   /// Called when: 1) page load complete (onPageFinished) 2) height updated (Future.microtask after setState)
@@ -522,7 +544,8 @@ class _HtmlWebViewCardState extends State<HtmlWebViewCard> {
     String extraScript = '',
   }) {
     html = _removeBorderRadius(html);
-    if (html.contains('/assets/')) extraScript = '$_assetThumbnails$extraScript';
+    if (html.contains('/assets/'))
+      extraScript = '$_assetThumbnails$extraScript';
     final String pointer = interactive ? 'auto' : 'none !important';
 
     // CSS to disable pointer events and ensure proper sizing
@@ -654,6 +677,10 @@ class _HtmlWebViewCardState extends State<HtmlWebViewCard> {
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb && _usesDesktopPreview) {
+      _desktopText = _readDesktopText(widget.html);
+      return;
+    }
     // Try to use cached height first for instant display
     final cachedHeight = _HtmlHeightCache.get(widget.html);
     _height = cachedHeight ?? widget.config.initialHeight;
@@ -748,12 +775,16 @@ class _HtmlWebViewCardState extends State<HtmlWebViewCard> {
   void didUpdateWidget(covariant HtmlWebViewCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.html != widget.html) {
+      if (!kIsWeb && _usesDesktopPreview) {
+        _desktopText = _readDesktopText(widget.html);
+        return;
+      }
       final cachedHeight = _HtmlHeightCache.get(widget.html);
       // Reset height when HTML changes
       setState(() {
         _height = cachedHeight ?? widget.config.initialHeight;
       });
-      _controller!.loadHtmlString(
+      _controller?.loadHtmlString(
         _wrapHtmlWithScript(widget.html),
         baseUrl: widget.config.baseUrl,
       );
@@ -780,6 +811,37 @@ class _HtmlWebViewCardState extends State<HtmlWebViewCard> {
               color: Color(0xFF92400E),
             ),
             textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    if (_usesDesktopPreview) {
+      final text = _desktopText;
+      final visibleText = text == null || text.isEmpty
+          ? UserStorage.l10n.webHtmlPreviewUnavailable
+          : text;
+      final content = widget.onContentTap == null
+          ? SelectableText(visibleText)
+          : Text(visibleText);
+      return Material(
+        color: widget.config.backgroundColor ?? Colors.transparent,
+        shape: RoundedRectangleBorder(
+          side: widget.config.borderColor == null
+              ? BorderSide.none
+              : BorderSide(color: widget.config.borderColor!),
+          borderRadius: BorderRadius.circular(widget.config.borderRadius),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: widget.onContentTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: widget.config.maxHeight),
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.all(16),
+              child: content,
+            ),
           ),
         ),
       );

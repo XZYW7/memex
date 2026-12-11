@@ -9,6 +9,7 @@ void main() {
     WidgetTester tester, {
     required Size size,
     List<DisplayFeature> features = const [],
+    double maxContentWidth = PhoneWidthFrame.maxWidth,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -27,10 +28,11 @@ void main() {
               data: ThemeData(
                 scaffoldBackgroundColor: const Color(0xFFF8FAFC),
               ),
-              child: const Directionality(
+              child: Directionality(
                 textDirection: TextDirection.ltr,
                 child: PhoneWidthFrame(
-                  child: _WidthProbe(),
+                  maxContentWidth: maxContentWidth,
+                  child: const _WidthProbe(),
                 ),
               ),
             ),
@@ -39,6 +41,16 @@ void main() {
       ),
     );
   }
+
+  testWidgets('desktop content uses a wider centered workspace',
+      (tester) async {
+    await pump(tester, size: const Size(1440, 900), maxContentWidth: 1100);
+
+    expect(tester.getSize(find.byKey(_WidthProbe.columnKey)).width, 1100);
+    expect(tester.getTopLeft(find.byKey(_WidthProbe.columnKey)).dx, 170);
+    expect(
+        tester.getSize(find.byKey(_WidthProbe.bubbleKey)).width, 1100 * 0.72);
+  });
 
   testWidgets('a phone portrait keeps the current full-width layout', (
     tester,

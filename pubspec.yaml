@@ -47,6 +47,7 @@ dependencies:
 
   # WebView (for future HTML card rendering)
   webview_flutter: ^4.4.4
+  html: ^0.15.6
 
   # Utils
   intl: ^0.20.2

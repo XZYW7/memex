@@ -8,9 +8,14 @@ import 'package:flutter/material.dart';
 /// side stays small. A half-open fold is also left full width, because that
 /// posture splits the screen instead of making a bigger phone.
 class PhoneWidthFrame extends StatelessWidget {
-  const PhoneWidthFrame({super.key, required this.child});
+  const PhoneWidthFrame({
+    super.key,
+    required this.child,
+    this.maxContentWidth = maxWidth,
+  });
 
   final Widget child;
+  final double maxContentWidth;
 
   /// Slightly wider than the largest phones, so the column still reads as
   /// the current layout rather than a stretched tablet page.
@@ -20,9 +25,9 @@ class PhoneWidthFrame extends StatelessWidget {
   /// larger on both sides.
   static const double largeCanvasShortestSide = 600;
 
-  static bool frames(MediaQueryData media) {
+  static bool frames(MediaQueryData media, {double width = maxWidth}) {
     if (media.size.shortestSide < largeCanvasShortestSide) return false;
-    if (media.size.width <= maxWidth) return false;
+    if (media.size.width <= width) return false;
     for (final feature in media.displayFeatures) {
       final splitsTheScreen = feature.type == DisplayFeatureType.fold ||
           feature.type == DisplayFeatureType.hinge;
@@ -37,8 +42,8 @@ class PhoneWidthFrame extends StatelessWidget {
   /// Hinge bounds arrive in screen coordinates. The column is inset, so shift
   /// them by the same left gutter and drop any feature that misses the column.
   static List<DisplayFeature> _featuresInFrame(
-      MediaQueryData media, double left) {
-    final frame = Rect.fromLTWH(0, 0, maxWidth, media.size.height);
+      MediaQueryData media, double left, double width) {
+    final frame = Rect.fromLTWH(0, 0, width, media.size.height);
     final shifted = <DisplayFeature>[];
     for (final feature in media.displayFeatures) {
       final clipped = feature.bounds.shift(Offset(-left, 0)).intersect(frame);
@@ -57,18 +62,18 @@ class PhoneWidthFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    if (!frames(media)) return child;
+    if (!frames(media, width: maxContentWidth)) return child;
 
-    final left = (media.size.width - maxWidth) / 2;
+    final left = (media.size.width - maxContentWidth) / 2;
     return ColoredBox(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: Center(
         child: SizedBox(
-          width: maxWidth,
+          width: maxContentWidth,
           child: MediaQuery(
             data: media.copyWith(
-              size: Size(maxWidth, media.size.height),
-              displayFeatures: _featuresInFrame(media, left),
+              size: Size(maxContentWidth, media.size.height),
+              displayFeatures: _featuresInFrame(media, left, maxContentWidth),
             ),
             child: child,
           ),

@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:memex/ui/main_screen/widgets/ai_core_button.dart';
 import 'package:memex/utils/user_storage.dart';
+import 'package:memex/config/platform_capabilities.dart';
 
 /// Home bottom bar: Timeline / capture / Library, scaled from the 393-wide
 /// Figma canvas. Tab hit targets are enlarged and lifted above the system
@@ -38,6 +39,51 @@ class MainBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (PlatformCapabilities.isDesktop) {
+      return Material(
+        color: Theme.of(context).colorScheme.surface,
+        elevation: 4,
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 72,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                Expanded(
+                    child: TextButton.icon(
+                  key: timelineTabKey,
+                  onPressed: onTimelineTap,
+                  icon: Icon(currentTab == 0
+                      ? Icons.view_timeline
+                      : Icons.view_timeline_outlined),
+                  label: Text(UserStorage.l10n.bottomNavTimeline,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                )),
+                Expanded(
+                    child: FilledButton.icon(
+                  key: centerButtonKey,
+                  onPressed: onCenterTap,
+                  icon: const Icon(Icons.auto_awesome),
+                  label: const Text('Memex AI',
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                )),
+                Expanded(
+                    child: TextButton.icon(
+                  key: libraryTabKey,
+                  onPressed: onLibraryTap,
+                  icon: Icon(currentTab == 1
+                      ? Icons.library_books
+                      : Icons.library_books_outlined),
+                  label: Text(UserStorage.l10n.bottomNavLibrary,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                )),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     const selectedColor = Color(0xFF1F1F1F);
     const idleColor = Color(0xFF99A1AF);

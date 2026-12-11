@@ -27,6 +27,7 @@ void main() {
     required VoidCallback onTimelineTap,
     required VoidCallback onLibraryTap,
     double bottomInset = 0,
+    VoidCallback? onCenterTap,
   }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -48,7 +49,7 @@ void main() {
                   currentTab: currentTab,
                   onTimelineTap: onTimelineTap,
                   onLibraryTap: onLibraryTap,
-                  onCenterTap: () {},
+                  onCenterTap: onCenterTap ?? () {},
                   onCenterLongPress: () {},
                   timelineTabKey: timelineKey,
                   libraryTabKey: libraryKey,
@@ -60,6 +61,29 @@ void main() {
       ),
     );
   }
+
+  testWidgets('desktop navigation opens AI and switches shared workflow tabs',
+      (tester) async {
+    var timelineTaps = 0;
+    var libraryTaps = 0;
+    var chatTaps = 0;
+    await pumpBar(
+      tester,
+      currentTab: 0,
+      onTimelineTap: () => timelineTaps++,
+      onLibraryTap: () => libraryTaps++,
+      onCenterTap: () => chatTaps++,
+    );
+
+    await tester.tap(find.text('Memex AI'));
+    await tester.tap(find.text(UserStorage.l10n.bottomNavLibrary));
+    await tester.tap(find.text(UserStorage.l10n.bottomNavTimeline));
+
+    expect(chatTaps, 1);
+    expect(libraryTaps, 1);
+    expect(timelineTaps, 1);
+    expect(tester.getSize(find.byType(MainBottomBar)).height, 72);
+  }, variant: TargetPlatformVariant({TargetPlatform.windows}));
 
   testWidgets('tapping the Timeline label or icon area switches the tab', (
     tester,

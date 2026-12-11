@@ -392,6 +392,9 @@ class _MemexAppState extends State<MemexApp> with WidgetsBindingObserver {
           routerConfig: widget.router,
           builder: (context, child) {
             return PhoneWidthFrame(
+              maxContentWidth: PlatformCapabilities.isDesktop
+                  ? 1100
+                  : PhoneWidthFrame.maxWidth,
               child: _AppActionReadiness(
                 canHandleActions: !_lock.isLocked,
                 child: Stack(
