@@ -1,4 +1,32 @@
 {
+  "peerSyncTitle": "Wi-Fi 裝置同步",
+  "peerSyncDescription": "手機和電腦連線至同一個網路後，從 Memex 電腦同步助手複製配對碼，也可以用系統掃描工具複製配對連結，再貼到下方。日記內容會在傳輸時加密。",
+  "peerSyncPaste": "貼上配對碼",
+  "peerSyncPairingCode": "電腦配對碼",
+  "peerSyncInvalidCode": "無法儲存配對，請檢查配對碼和區域網路位址。",
+  "peerSyncPair": "儲存配對",
+  "peerSyncPaired": "已配對的電腦",
+  "peerSyncPairedDevices": "與電腦同步日記卡片",
+  "peerSyncAutomatic": "開啟應用程式或回到前景時會自動同步，請保持電腦同步助手運作。",
+  "peerSyncNow": "立即同步",
+  "peerSyncForget": "中斷電腦配對",
+  "peerSyncFailed": "同步失敗。請確認手機和電腦連線至同一個網路、電腦同步助手正在運作，並且配對碼仍有效。目前卡片集合上限為 8 MiB。",
+  "peerSyncResult": "已上傳 {uploaded} 張，收到 {downloaded} 張，發生 {conflicts} 項衝突。",
+  "@peerSyncResult": {
+    "placeholders": {
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      },
+      "conflicts": {
+        "type": "int"
+      }
+    }
+  },
+  "peerSyncConflicts": "兩端的衝突編輯均保留在原裝置上，需要手動核對。本機已移除的卡片會保持移除狀態。",
+  "peerSyncScope": "目前支援同步日記卡片的文字、版面配置和中繼資料。附件、聊天記錄、知識庫文件及實體刪除待支援。開啟應用程式或回到前景時觸發同步。",
   "chatThinkingMessage": "正在思考…",
   "preparingSelectedPhotos": "正在準備照片…",
   "selectedPhotosPreparationFailed": "部分照片準備失敗，請重試或移除標記的照片。",

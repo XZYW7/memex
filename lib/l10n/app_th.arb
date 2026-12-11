@@ -1,4 +1,32 @@
 {
+  "peerSyncTitle": "Wi-Fi device sync",
+  "peerSyncDescription": "Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper, or use your system QR scanner to copy its link, then paste it below. Diary content is encrypted during transfer.",
+  "peerSyncPaste": "Paste pairing code",
+  "peerSyncPairingCode": "PC pairing code",
+  "peerSyncInvalidCode": "Unable to save pairing. Check the code and local network address.",
+  "peerSyncPair": "Save pairing",
+  "peerSyncPaired": "Paired computer",
+  "peerSyncPairedDevices": "Synchronize diary cards with your computer",
+  "peerSyncAutomatic": "Sync runs when this app opens or returns to the foreground. Keep the PC sync helper running.",
+  "peerSyncNow": "Sync now",
+  "peerSyncForget": "Disconnect this computer",
+  "peerSyncFailed": "Sync failed. Check that both devices are on the same network, the PC sync helper is running, and the pairing code is current. Collections over 8 MiB are not yet supported.",
+  "peerSyncResult": "Uploaded {uploaded}, received {downloaded}, conflicts {conflicts}.",
+  "@peerSyncResult": {
+    "placeholders": {
+      "uploaded": {
+        "type": "int"
+      },
+      "downloaded": {
+        "type": "int"
+      },
+      "conflicts": {
+        "type": "int"
+      }
+    }
+  },
+  "peerSyncConflicts": "Conflicting edits were kept on their original devices and need manual comparison. Automatic conflict resolution is not yet available. Locally removed cards are not automatically restored.",
+  "peerSyncScope": "This version syncs diary card text, card layouts and metadata. Attachment files, chat history and knowledge-base documents are not transferred. Physical deletions are not propagated. It syncs on opening or resuming the app, not continuously in the background.",
   "chatThinkingMessage": "กำลังคิด…",
   "preparingSelectedPhotos": "กำลังเตรียมรูปภาพ…",
   "selectedPhotosPreparationFailed": "ไม่สามารถเตรียมรูปภาพบางรูปได้ โปรดลองอีกครั้งหรือลบรูปภาพที่ทำเครื่องหมายไว้",

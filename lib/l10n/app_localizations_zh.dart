@@ -3416,6 +3416,56 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   AppLocalizationsZhHant() : super('zh_Hant');
 
   @override
+  String get peerSyncTitle => 'Wi-Fi 裝置同步';
+
+  @override
+  String get peerSyncDescription =>
+      '手機和電腦連線至同一個網路後，從 Memex 電腦同步助手複製配對碼，也可以用系統掃描工具複製配對連結，再貼到下方。日記內容會在傳輸時加密。';
+
+  @override
+  String get peerSyncPaste => '貼上配對碼';
+
+  @override
+  String get peerSyncPairingCode => '電腦配對碼';
+
+  @override
+  String get peerSyncInvalidCode => '無法儲存配對，請檢查配對碼和區域網路位址。';
+
+  @override
+  String get peerSyncPair => '儲存配對';
+
+  @override
+  String get peerSyncPaired => '已配對的電腦';
+
+  @override
+  String get peerSyncPairedDevices => '與電腦同步日記卡片';
+
+  @override
+  String get peerSyncAutomatic => '開啟應用程式或回到前景時會自動同步，請保持電腦同步助手運作。';
+
+  @override
+  String get peerSyncNow => '立即同步';
+
+  @override
+  String get peerSyncForget => '中斷電腦配對';
+
+  @override
+  String get peerSyncFailed =>
+      '同步失敗。請確認手機和電腦連線至同一個網路、電腦同步助手正在運作，並且配對碼仍有效。目前卡片集合上限為 8 MiB。';
+
+  @override
+  String peerSyncResult(int uploaded, int downloaded, int conflicts) {
+    return '已上傳 $uploaded 張，收到 $downloaded 張，發生 $conflicts 項衝突。';
+  }
+
+  @override
+  String get peerSyncConflicts => '兩端的衝突編輯均保留在原裝置上，需要手動核對。本機已移除的卡片會保持移除狀態。';
+
+  @override
+  String get peerSyncScope =>
+      '目前支援同步日記卡片的文字、版面配置和中繼資料。附件、聊天記錄、知識庫文件及實體刪除待支援。開啟應用程式或回到前景時觸發同步。';
+
+  @override
   String get chatThinkingMessage => '正在思考…';
 
   @override
