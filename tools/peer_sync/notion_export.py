@@ -10,6 +10,17 @@ from peer import compact, MAX_CARD, revision
 
 PAGE = re.compile(r"(?:^| )([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$", re.I)
 DATE = re.compile(r"(?<!\d)(20\d\d)[-./年](\d{1,2})[-./月](\d{1,2})(?!\d)")
+COMPACT_DATE = re.compile(r"^(20\d{2})(\d{2})(\d{2})(?!\d)")
+
+
+def journal_date(title):
+    match = COMPACT_DATE.match(title) or DATE.search(title)
+    if match:
+        try:
+            return date(*(int(part) for part in match.groups()))
+        except ValueError:
+            return None
+    return None
 
 
 def import_folder(store, directory):
@@ -37,13 +48,8 @@ def import_folder(store, directory):
         has_title = first.startswith("# ")
         title = first[2:].strip() if has_title else name
         body = rest.strip() if has_title else text.strip()
-        day_match = DATE.search(title) or DATE.search(name)
-        if not day_match or not body:
-            counts["skipped"] += 1
-            continue
-        try:
-            day = date(*(int(s) for s in day_match.groups()))
-        except ValueError:
+        day = journal_date(title) or journal_date(name)
+        if day is None or not body:
             counts["skipped"] += 1
             continue
         outcome = import_page(store, source, day, title, body)

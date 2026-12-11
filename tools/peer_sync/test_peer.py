@@ -66,6 +66,35 @@ class PeerTests(unittest.TestCase):
         tombstone = self.change(accepted, deleted=True)
         self.assertTrue(json.loads(self.sync([tombstone])["cards"][0]["payload"])["deleted"])
 
+    def test_import_monthly_diaries_with_compact_dates_and_author_suffixes(self):
+        root = self.root / "鹅卵石堆成的小屋"
+        october, december = root / "2026-10", root / "2026-12"
+        october.mkdir(parents=True)
+        december.mkdir()
+        entries = {
+            "20261205-七": (december, "# 20261205-七\n\n测试正文", "2026/12/05"),
+            "20261205檬": (december, "另一篇正文\n\n## 记事", "2026/12/05"),
+            "20261207–七": (december, "# 20261207–七\n\n测试正文", "2026/12/07"),
+            "2026年12月9日": (december, "# 2026年12月9日\n\n测试正文", "2026/12/09"),
+            "20261009檬": (october, "# 20261009檬\n\n测试正文", "2026/10/09"),
+        }
+        for index, (title, (folder, markdown, _)) in enumerate(entries.items(), 1):
+            (folder / f"{title} {index:032x}.md").write_text(markdown, encoding="utf-8")
+        for title in ("2026-12", "20260230", "2026120509"):
+            (root / f"{title}.md").write_text(f"# {title}\n\n非日记索引", encoding="utf-8")
+
+        results = import_folder(self.store, root)
+        self.assertEqual(results["added"], len(entries))
+        self.assertEqual(results["skipped"], 3)
+        delivered = self.sync()["cards"]
+        self.assertEqual(len(delivered), len(entries))
+        cards = {json.loads(item["payload"])["title"]: json.loads(item["payload"]) for item in delivered}
+        for title, (_, _, expected_date) in entries.items():
+            self.assertTrue(cards[title]["fact_id"].startswith(expected_date + ".md#ts_"))
+        self.assertNotEqual(cards["20261205-七"]["fact_id"], cards["20261205檬"]["fact_id"])
+        self.assertEqual(cards["20261205檬"]["fact"], "另一篇正文\n\n## 记事")
+        self.assertEqual(import_folder(self.store, root)["unchanged"], len(entries))
+
     def test_reject_replay_reflection_and_revoked_key(self):
         req = {"deviceId": "one", "requestId": "same", "cards": []}
         envelope = seal(self.key, req, "request")
