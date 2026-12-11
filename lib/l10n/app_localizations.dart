@@ -138,8 +138,14 @@ abstract class AppLocalizations {
   /// No description provided for @peerSyncDescription.
   ///
   /// In en, this message translates to:
-  /// **'Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper and paste it below. Diary content is encrypted during transfer.'**
+  /// **'Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper, or use your system QR scanner to copy its link, then paste it below. Diary content is encrypted during transfer.'**
   String get peerSyncDescription;
+
+  /// No description provided for @peerSyncPaste.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste pairing code'**
+  String get peerSyncPaste;
 
   /// No description provided for @peerSyncPairingCode.
   ///
@@ -204,7 +210,7 @@ abstract class AppLocalizations {
   /// No description provided for @peerSyncConflicts.
   ///
   /// In en, this message translates to:
-  /// **'Conflicting cards were kept on their original devices. Resolve them on the PC before syncing again. Locally removed cards are not automatically restored.'**
+  /// **'Conflicting edits were kept on their original devices and need manual comparison. Automatic conflict resolution is not yet available. Locally removed cards are not automatically restored.'**
   String get peerSyncConflicts;
 
   /// No description provided for @peerSyncScope.

@@ -8,9 +8,13 @@ const peerSyncMaxBodyBytes = 16 * 1024 * 1024;
 const peerSyncMaxSnapshotBytes = 8 * 1024 * 1024;
 const peerSyncMaxCardBytes = 1024 * 1024;
 
+List<int> _decodeBase64Url(String value) =>
+    base64Url.decode(base64Url.normalize(value));
+
 String peerSyncRandomId([int length = 16]) {
   final random = Random.secure();
-  return base64Url.encode(List.generate(length, (_) => random.nextInt(256)))
+  return base64Url
+      .encode(List.generate(length, (_) => random.nextInt(256)))
       .replaceAll('=', '');
 }
 
@@ -37,7 +41,7 @@ class PeerSyncPairing {
         !['', '/'].contains(endpoint.path)) {
       throw const FormatException('Pairing requires a local network address');
     }
-    final key = base64Url.decode(uri.queryParameters['key'] ?? '');
+    final key = _decodeBase64Url(uri.queryParameters['key'] ?? '');
     if (key.length != 32) {
       throw const FormatException('Pairing key must contain 32 bytes');
     }
@@ -85,7 +89,8 @@ class PeerSyncCipher {
     }
     final box = await _algorithm.encrypt(bytes,
         secretKey: _key,
-        aad: utf8.encode('memex-peer-sync-v1/${response ? 'response' : 'request'}'));
+        aad: utf8
+            .encode('memex-peer-sync-v1/${response ? 'response' : 'request'}'));
     return jsonEncode({
       'version': 1,
       'nonce': base64Url.encode(box.nonce),
@@ -103,16 +108,17 @@ class PeerSyncCipher {
     if (json is! Map<String, dynamic> || json['version'] != 1) {
       throw const FormatException('Unsupported sync protocol');
     }
-    final nonce = base64Url.decode(json['nonce'] as String);
-    final tag = base64Url.decode(json['tag'] as String);
+    final nonce = _decodeBase64Url(json['nonce'] as String);
+    final tag = _decodeBase64Url(json['tag'] as String);
     if (nonce.length != 12 || tag.length != 16) {
       throw const FormatException('Invalid encrypted envelope');
     }
     final bytes = await _algorithm.decrypt(
-      SecretBox(base64Url.decode(json['ciphertext'] as String),
+      SecretBox(_decodeBase64Url(json['ciphertext'] as String),
           nonce: nonce, mac: Mac(tag)),
       secretKey: _key,
-      aad: utf8.encode('memex-peer-sync-v1/${response ? 'response' : 'request'}'),
+      aad: utf8
+          .encode('memex-peer-sync-v1/${response ? 'response' : 'request'}'),
     );
     if (bytes.length > peerSyncMaxSnapshotBytes) {
       throw const FormatException('Sync snapshot exceeds 8 MiB');
@@ -125,7 +131,8 @@ class PeerSyncCipher {
   }
 }
 
-String peerSyncRevision(String payload) => sha256.convert(utf8.encode(payload)).toString();
+String peerSyncRevision(String payload) =>
+    sha256.convert(utf8.encode(payload)).toString();
 
 String peerSyncCanonicalJson(Map<String, dynamic> data) {
   Object? sorted(Object? value, int depth) {
@@ -137,6 +144,7 @@ String peerSyncCanonicalJson(Map<String, dynamic> data) {
     if (value is List) return value.map((v) => sorted(v, depth + 1)).toList();
     return value;
   }
+
   return jsonEncode(sorted(data, 0));
 }
 
@@ -153,8 +161,10 @@ class PeerSyncCard {
       throw const FormatException('Invalid or oversized sync card');
     }
     final value = jsonDecode(payload);
-    if (value is! Map<String, dynamic> || value['fact_id'] != id ||
-        value['timestamp'] is! int || value['status'] is! String) {
+    if (value is! Map<String, dynamic> ||
+        value['fact_id'] != id ||
+        value['timestamp'] is! int ||
+        value['status'] is! String) {
       throw const FormatException('Invalid card payload');
     }
     // Validate depth before passing an authenticated peer's data to writers.

@@ -13,7 +13,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get peerSyncDescription =>
-      'Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper and paste it below. Diary content is encrypted during transfer.';
+      'Connect this device and your computer to the same network. Copy the pairing code from the Memex PC sync helper, or use your system QR scanner to copy its link, then paste it below. Diary content is encrypted during transfer.';
+
+  @override
+  String get peerSyncPaste => 'Paste pairing code';
 
   @override
   String get peerSyncPairingCode => 'PC pairing code';
@@ -53,7 +56,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get peerSyncConflicts =>
-      'Conflicting cards were kept on their original devices. Resolve them on the PC before syncing again. Locally removed cards are not automatically restored.';
+      'Conflicting edits were kept on their original devices and need manual comparison. Automatic conflict resolution is not yet available. Locally removed cards are not automatically restored.';
 
   @override
   String get peerSyncScope =>

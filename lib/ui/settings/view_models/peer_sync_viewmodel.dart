@@ -21,7 +21,10 @@ class PeerSyncViewModel extends ChangeNotifier {
     required Future<Result<PeerSyncState>> Function(String) pair,
     required Future<Result<void>> Function() forget,
     required Future<Result<PeerSyncReport?>> Function() sync,
-  }) : _load = load, _pair = pair, _forget = forget, _sync = sync;
+  })  : _load = load,
+        _pair = pair,
+        _forget = forget,
+        _sync = sync;
 
   PeerSyncState? state;
   PeerSyncReport? report;
@@ -30,43 +33,79 @@ class PeerSyncViewModel extends ChangeNotifier {
   bool pairingInvalid = false;
   bool _disposed = false;
 
-  void _notify() { if (!_disposed) notifyListeners(); }
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
 
   Future<void> load() async {
-    busy = true; failed = false; _notify();
-    (await _load()).when(onOk: (value) { state = value; },
-        onError: (_, __) { failed = true; });
-    busy = false; _notify();
+    busy = true;
+    failed = false;
+    _notify();
+    (await _load()).when(onOk: (value) {
+      state = value;
+    }, onError: (_, __) {
+      failed = true;
+    });
+    busy = false;
+    _notify();
   }
 
   Future<void> pair(String code) async {
     if (busy) return;
-    busy = true; failed = false; pairingInvalid = false; _notify();
-    (await _pair(code)).when(onOk: (value) { state = value; report = null; },
-        onError: (_, __) { pairingInvalid = true; });
-    busy = false; _notify();
+    busy = true;
+    failed = false;
+    pairingInvalid = false;
+    _notify();
+    (await _pair(code)).when(onOk: (value) {
+      state = value;
+      report = null;
+    }, onError: (_, __) {
+      pairingInvalid = true;
+    });
+    busy = false;
+    _notify();
   }
 
   Future<void> sync() async {
     if (busy || state == null) return;
-    busy = true; failed = false; report = null; _notify();
-    (await _sync()).when(onOk: (value) { report = value; },
-        onError: (_, __) { failed = true; });
+    busy = true;
+    failed = false;
+    report = null;
+    _notify();
+    (await _sync()).when(onOk: (value) {
+      report = value;
+    }, onError: (_, __) {
+      failed = true;
+    });
     if (!failed) {
-      (await _load()).when(onOk: (value) { state = value; },
-          onError: (_, __) { failed = true; });
+      (await _load()).when(onOk: (value) {
+        state = value;
+      }, onError: (_, __) {
+        failed = true;
+      });
     }
-    busy = false; _notify();
+    busy = false;
+    _notify();
   }
 
   Future<void> forget() async {
     if (busy) return;
-    busy = true; failed = false; _notify();
-    (await _forget()).when(onOk: (_) { state = null; report = null; },
-        onError: (_, __) { failed = true; });
-    busy = false; _notify();
+    busy = true;
+    failed = false;
+    _notify();
+    (await _forget()).when(onOk: (_) {
+      state = null;
+      report = null;
+    }, onError: (_, __) {
+      failed = true;
+    });
+    busy = false;
+    _notify();
   }
 
   @override
-  void dispose() { _disposed = true; super.dispose(); }
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }

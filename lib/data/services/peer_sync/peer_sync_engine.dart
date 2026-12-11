@@ -10,7 +10,8 @@ class PeerSyncBaseline {
   final String localRevision;
   final String remoteRevision;
   const PeerSyncBaseline(this.localRevision, this.remoteRevision);
-  Map<String, dynamic> toJson() => {'local': localRevision, 'remote': remoteRevision};
+  Map<String, dynamic> toJson() =>
+      {'local': localRevision, 'remote': remoteRevision};
 }
 
 class PeerSyncState {
@@ -20,24 +21,34 @@ class PeerSyncState {
   final DateTime? lastSync;
   final int lastConflicts;
 
-  PeerSyncState({required this.pairing, required this.deviceId,
-    Map<String, PeerSyncBaseline>? baselines, this.lastSync,
-    this.lastConflicts = 0}) : baselines = baselines ?? {};
+  PeerSyncState(
+      {required this.pairing,
+      required this.deviceId,
+      Map<String, PeerSyncBaseline>? baselines,
+      this.lastSync,
+      this.lastConflicts = 0})
+      : baselines = baselines ?? {};
 
   factory PeerSyncState.fromJson(Map<String, dynamic> json) => PeerSyncState(
-    pairing: PeerSyncPairing.parse(json['pairing'] as String),
-    deviceId: json['deviceId'] as String,
-    baselines: (json['baselines'] as Map<String, dynamic>? ?? {}).map((key, value) =>
-      MapEntry(key, PeerSyncBaseline(value['local'] as String, value['remote'] as String))),
-    lastSync: DateTime.tryParse(json['lastSync'] as String? ?? ''),
-    lastConflicts: json['lastConflicts'] as int? ?? 0,
-  );
+        pairing: PeerSyncPairing.parse(json['pairing'] as String),
+        deviceId: json['deviceId'] as String,
+        baselines: (json['baselines'] as Map<String, dynamic>? ?? {}).map(
+            (key, value) => MapEntry(
+                key,
+                PeerSyncBaseline(
+                    value['local'] as String, value['remote'] as String))),
+        lastSync: DateTime.tryParse(json['lastSync'] as String? ?? ''),
+        lastConflicts: json['lastConflicts'] as int? ?? 0,
+      );
 
   Map<String, dynamic> toJson() => {
-    'pairing': pairing.encode(), 'deviceId': deviceId,
-    'baselines': baselines.map((key, value) => MapEntry(key, value.toJson())),
-    'lastSync': lastSync?.toIso8601String(), 'lastConflicts': lastConflicts,
-  };
+        'pairing': pairing.encode(),
+        'deviceId': deviceId,
+        'baselines':
+            baselines.map((key, value) => MapEntry(key, value.toJson())),
+        'lastSync': lastSync?.toIso8601String(),
+        'lastConflicts': lastConflicts,
+      };
 }
 
 class PeerSyncReport {
@@ -60,13 +71,16 @@ class PeerSyncEngine {
   final http.Client client;
   PeerSyncEngine(this.client);
 
-  Future<PeerSyncReport> exchange(PeerSyncState state, PeerSyncCardStore store) async {
+  Future<PeerSyncReport> exchange(
+      PeerSyncState state, PeerSyncCardStore store) async {
     final snapshot = await store.snapshot();
     final outgoing = <PeerSyncCard>[];
     for (final card in snapshot.values) {
       final baseline = state.baselines[card.id];
       if (baseline?.localRevision != card.revision) {
-        outgoing.add(PeerSyncCard(id: card.id, payload: card.payload,
+        outgoing.add(PeerSyncCard(
+            id: card.id,
+            payload: card.payload,
             baseRevision: baseline?.remoteRevision));
       }
     }
@@ -76,16 +90,19 @@ class PeerSyncEngine {
       ..followRedirects = false
       ..headers['Content-Type'] = 'application/json'
       ..body = await cipher.encrypt({
-        'requestId': requestId, 'deviceId': state.deviceId,
+        'requestId': requestId,
+        'deviceId': state.deviceId,
         'cards': outgoing.map((card) => card.toJson()).toList(),
       }, response: false);
-    final response = await client.send(request).timeout(const Duration(seconds: 30));
+    final response =
+        await client.send(request).timeout(const Duration(seconds: 30));
     if (response.statusCode != 200) {
       // Never expose unauthenticated peer-controlled response bodies in the UI.
       throw StateError('Sync server returned HTTP ${response.statusCode}');
     }
     final bytes = <int>[];
-    await for (final chunk in response.stream.timeout(const Duration(seconds: 30))) {
+    await for (final chunk
+        in response.stream.timeout(const Duration(seconds: 30))) {
       bytes.addAll(chunk);
       if (bytes.length > peerSyncMaxBodyBytes) {
         throw const FormatException('Sync response exceeds 16 MiB');
@@ -97,13 +114,17 @@ class PeerSyncEngine {
     }
     final rows = message['cards'];
     final remoteConflicts = message['conflicts'];
-    if (rows is! List || rows.length > 10000 || remoteConflicts is! List ||
+    if (rows is! List ||
+        rows.length > 10000 ||
+        remoteConflicts is! List ||
         remoteConflicts.any((id) => id is! String)) {
       throw const FormatException('Invalid sync response');
     }
     // Validate the whole response before writing its first card.
-    final incoming = rows.map((row) => PeerSyncCard.fromJson(
-        Map<String, dynamic>.from(row as Map))).toList();
+    final incoming = rows
+        .map((row) =>
+            PeerSyncCard.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
     final ids = <String>{};
     if (incoming.any((card) => !ids.add(card.id))) {
       throw const FormatException('Duplicate card in sync response');
@@ -116,10 +137,16 @@ class PeerSyncEngine {
     for (final card in incoming) {
       if (conflicts.contains(card.id)) continue;
       final local = snapshot[card.id];
+      final baseline = baselines[card.id];
       // A known card removed locally must never be silently resurrected.
       // v1 does not infer deletions from an incomplete directory listing.
-      if (local == null && baselines.containsKey(card.id)) {
+      if (local == null && baseline != null) {
         conflicts.add(card.id);
+        continue;
+      }
+      if (baseline != null &&
+          baseline.localRevision == local?.revision &&
+          baseline.remoteRevision == card.revision) {
         continue;
       }
       final localRevision = await store.compareAndWrite(card, local?.revision);
@@ -132,13 +159,19 @@ class PeerSyncEngine {
       baselines[card.id] = PeerSyncBaseline(localRevision, card.revision);
       // Persist each successful acknowledgement. A later failure must not lose
       // the normalization mapping for cards already committed to the workspace.
-      await store.saveState(PeerSyncState(pairing: state.pairing,
-        deviceId: state.deviceId, baselines: Map.of(baselines),
-        lastSync: state.lastSync, lastConflicts: conflicts.length));
+      await store.saveState(PeerSyncState(
+          pairing: state.pairing,
+          deviceId: state.deviceId,
+          baselines: Map.of(baselines),
+          lastSync: state.lastSync,
+          lastConflicts: conflicts.length));
     }
-    await store.saveState(PeerSyncState(pairing: state.pairing,
-      deviceId: state.deviceId, baselines: baselines,
-      lastSync: DateTime.now().toUtc(), lastConflicts: conflicts.length));
+    await store.saveState(PeerSyncState(
+        pairing: state.pairing,
+        deviceId: state.deviceId,
+        baselines: baselines,
+        lastSync: DateTime.now().toUtc(),
+        lastConflicts: conflicts.length));
     return PeerSyncReport(uploaded, downloaded, conflicts.toList()..sort());
   }
 }

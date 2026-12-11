@@ -13,7 +13,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get peerSyncDescription =>
-      '手机和电脑连接同一网络后，从 Memex PC 同步助手复制配对码并粘贴到下方。日记内容在传输时会加密。';
+      '手机和电脑连接同一网络后，从 Memex PC 同步助手复制配对码，或用系统扫码工具复制配对链接，再粘贴到下方。日记内容在传输时会加密。';
+
+  @override
+  String get peerSyncPaste => '粘贴配对码';
 
   @override
   String get peerSyncPairingCode => '电脑配对码';
@@ -49,7 +52,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get peerSyncConflicts => '冲突卡片已保留在各自设备上，请在电脑端处理后再同步。本地已移除的卡片不会被自动恢复。';
+  String get peerSyncConflicts =>
+      '双方的冲突编辑均保留在各自设备上，需要人工核对；暂不支持自动解决冲突。本地已移除的卡片不会被自动恢复。';
 
   @override
   String get peerSyncScope =>
