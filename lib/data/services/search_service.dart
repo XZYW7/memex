@@ -357,7 +357,8 @@ class SearchService {
       final name = p.basename(file.path);
       if (name.startsWith('.')) continue;
       try {
-        final relativePath = p.relative(file.path, from: pkmPath);
+        final relativePath =
+            FileSystemService.relativePkmPath(file.path, root: pkmPath);
         final ext = p.extension(file.path).toLowerCase();
         String content = '';
         if (['.md', '.txt', '.json', '.yaml', '.yml'].contains(ext)) {
@@ -465,8 +466,8 @@ class SearchService {
 
     FileOperationService.instance.onFileChanged =
         (String filePath, String changeType, {String? oldFilePath}) {
-      final inPkm = filePath.startsWith(pkmRoot);
-      final oldInPkm = oldFilePath != null && oldFilePath.startsWith(pkmRoot);
+      final inPkm = p.isWithin(pkmRoot, filePath);
+      final oldInPkm = oldFilePath != null && p.isWithin(pkmRoot, oldFilePath);
       if (!inPkm && !oldInPkm) return;
 
       // Fire-and-forget publish
@@ -487,7 +488,7 @@ class SearchService {
 
     if (changeType == 'moved') {
       // A move is modeled as delete(old) + insert(new), same as oplog.
-      if (oldFilePath != null && oldFilePath.startsWith(pkmRoot)) {
+      if (oldFilePath != null && p.isWithin(pkmRoot, oldFilePath)) {
         await bus.publish(
           userId: userId,
           event: SystemEvent<DataChangeRecord>(
@@ -496,12 +497,13 @@ class SearchService {
             payload: DataChangeRecord(
               op: DataChangeOp.delete,
               ns: DataChangeNs.pkmFile,
-              documentKey: _pkmRelative(pkmRoot, oldFilePath),
+              documentKey:
+                  FileSystemService.relativePkmPath(oldFilePath, root: pkmRoot),
             ),
           ),
         );
       }
-      if (filePath.startsWith(pkmRoot)) {
+      if (p.isWithin(pkmRoot, filePath)) {
         await bus.publish(
           userId: userId,
           event: SystemEvent<DataChangeRecord>(
@@ -510,7 +512,8 @@ class SearchService {
             payload: DataChangeRecord(
               op: DataChangeOp.insert,
               ns: DataChangeNs.pkmFile,
-              documentKey: _pkmRelative(pkmRoot, filePath),
+              documentKey:
+                  FileSystemService.relativePkmPath(filePath, root: pkmRoot),
               after: await _readPkmDocument(filePath),
             ),
           ),
@@ -519,7 +522,7 @@ class SearchService {
       return;
     }
 
-    final rel = _pkmRelative(pkmRoot, filePath);
+    final rel = FileSystemService.relativePkmPath(filePath, root: pkmRoot);
 
     if (changeType == 'deleted') {
       await bus.publish(
@@ -552,9 +555,6 @@ class SearchService {
       );
     }
   }
-
-  String _pkmRelative(String pkmRoot, String absPath) =>
-      absPath.substring(pkmRoot.length).replaceAll(RegExp(r'^/'), '');
 
   Future<Map<String, dynamic>> _readPkmDocument(String absPath) async {
     final ext = p.extension(absPath).toLowerCase();

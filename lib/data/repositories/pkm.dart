@@ -104,9 +104,10 @@ Future<Map<String, dynamic>> listPkmDirectory({String? path}) async {
       // Prevent path traversal
       final targetPath = p.normalize(p.join(pkmRoot, dirPath));
       final resolvedTarget = p.absolute(targetPath);
-      final resolvedRoot = p.absolute(pkmRoot);
+      final resolvedRoot = p.normalize(p.absolute(pkmRoot));
 
-      if (!resolvedTarget.startsWith(resolvedRoot)) {
+      if (!p.equals(resolvedTarget, resolvedRoot) &&
+          !p.isWithin(resolvedRoot, resolvedTarget)) {
         throw ApiException('Invalid path: path is not safe');
       }
 
@@ -155,7 +156,7 @@ Future<Map<String, dynamic>> listPkmDirectory({String? path}) async {
         final isDirectory = await FileSystemEntity.isDirectory(entityPath);
         final item = <String, dynamic>{
           'name': name,
-          'path': p.relative(entityPath, from: pkmRoot),
+          'path': FileSystemService.relativePkmPath(entityPath, root: pkmRoot),
           'is_directory': isDirectory,
         };
 
@@ -188,7 +189,8 @@ Future<Map<String, dynamic>> listPkmDirectory({String? path}) async {
             final isDirectory = await FileSystemEntity.isDirectory(entity.path);
             final item = <String, dynamic>{
               'name': name,
-              'path': p.relative(entity.path, from: pkmRoot),
+              'path':
+                  FileSystemService.relativePkmPath(entity.path, root: pkmRoot),
               'is_directory': isDirectory,
             };
 
@@ -211,7 +213,7 @@ Future<Map<String, dynamic>> listPkmDirectory({String? path}) async {
 
     // Compute relative path
     final currentPath = targetDir.path != pkmRoot
-        ? p.relative(targetDir.path, from: pkmRoot)
+        ? FileSystemService.relativePkmPath(targetDir.path, root: pkmRoot)
         : '';
 
     return {
@@ -253,10 +255,10 @@ Future<Map<String, dynamic>> readPkmFileEndpoint(String filePath) async {
     // Build target file path
     final normalizedPath = p.normalize(p.join(pkmRoot, filePath));
     final resolvedTarget = p.absolute(normalizedPath);
-    final resolvedRoot = p.absolute(pkmRoot);
+    final resolvedRoot = p.normalize(p.absolute(pkmRoot));
 
     // Prevent path traversal
-    if (!resolvedTarget.startsWith(resolvedRoot)) {
+    if (!p.isWithin(resolvedRoot, resolvedTarget)) {
       throw ApiException('Invalid path: path is not safe');
     }
 
@@ -294,7 +296,8 @@ Future<Map<String, dynamic>> readPkmFileEndpoint(String filePath) async {
         isBinary = true;
       }
 
-      final relativePath = p.relative(targetFile.path, from: pkmRoot);
+      final relativePath =
+          FileSystemService.relativePkmPath(targetFile.path, root: pkmRoot);
 
       return {
         'path': relativePath,
@@ -316,11 +319,12 @@ Future<void> moveLibraryDocument(String user, String from, String to) async {
   final root = await Directory(_fileSystemService.getPkmPath(user))
       .resolveSymbolicLinks();
   for (final relative in [from, to]) {
-    if (relative.trim().isEmpty ||
-        p.isAbsolute(relative) ||
-        p.normalize(relative) != relative ||
-        relative.split('/').any((part) => part.startsWith('.')) ||
-        p.extension(relative).toLowerCase() != '.md') {
+    final nativePath = relative.replaceAll('/', p.separator);
+    if (nativePath.trim().isEmpty ||
+        p.rootPrefix(nativePath).isNotEmpty ||
+        p.normalize(nativePath) != nativePath ||
+        p.split(nativePath).any((part) => part.startsWith('.')) ||
+        p.extension(nativePath).toLowerCase() != '.md') {
       throw ArgumentError('Invalid Markdown document path');
     }
   }

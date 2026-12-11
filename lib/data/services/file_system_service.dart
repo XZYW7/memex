@@ -2010,6 +2010,10 @@ class FileSystemService {
     return path.join(getWorkspacePath(userId), 'PKM');
   }
 
+  /// Persist PKM paths with the same separators on mobile and desktop.
+  static String relativePkmPath(String absolutePath, {required String root}) =>
+      path.split(path.relative(absolutePath, from: root)).join('/');
+
   /// GetChatSessionsdirectory path
   String getChatSessionsPath(String userId) {
     return path.join(getWorkspacePath(userId), 'ChatSessions');
@@ -2678,7 +2682,7 @@ class FileSystemService {
         final stat = await file.stat();
         return <String, dynamic>{
           'name': path.basename(file.path),
-          'path': path.relative(file.path, from: pkmPath),
+          'path': relativePkmPath(file.path, root: pkmPath),
           'modified': stat.modified.millisecondsSinceEpoch,
           'size': stat.size,
           'isAiGenerated': false,
@@ -2729,7 +2733,7 @@ class FileSystemService {
     for (final file in files) {
       if (results.length >= limit) break;
       final name = path.basename(file.path);
-      final relativePath = path.relative(file.path, from: pkmPath);
+      final relativePath = relativePkmPath(file.path, root: pkmPath);
       final nameMatch = name.toLowerCase().contains(lowerQuery);
 
       String? snippet;
