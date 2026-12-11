@@ -81,13 +81,7 @@ void main() {
 
   setUp(() async {
     final root = await Directory.systemTemp.createTemp('memex-detail-screen');
-    addTearDown(() async {
-      try {
-        await root.delete(recursive: true);
-      } on PathNotFoundException {
-        if (await root.exists()) await root.delete(recursive: true);
-      }
-    });
+    addTearDown(() => deleteWorkspaceTestRoot(root));
     final paths = PathProviderPlatform.instance;
     appDir = await Directory('${root.path}/documents').create();
     customRoot = await Directory('${root.path}/selected').create();
@@ -502,7 +496,18 @@ void main() {
       }
     });
     // Drift may deliver stream cancellation in the widget binding's clock.
-    // Keep both clocks moving until the disk connection has really closed.
+    // Final card writes can finish there too. Let their rename finish before
+    // closing Drift and removing the fixture directory on Windows.
+    final cardPath = fs.getCardPath(user, payload['pre_minted_fact_id'] as String);
+    final stagingFile = File('$cardPath.tmp');
+    for (var i = 0; i < 150; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      final pending = await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return stagingFile.exists();
+      });
+      if (pending == false) break;
+    }
     bool closed = false;
     final closing = AppDatabase.closeCurrent().then((_) => closed = true);
     for (var i = 0; i < 150 && !closed; i++) {

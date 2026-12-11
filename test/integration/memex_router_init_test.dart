@@ -33,7 +33,7 @@ void main() {
     PathProviderPlatform.instance = WorkspaceTestPaths(root.path);
     addTearDown(() async {
       PathProviderPlatform.instance = previous;
-      await _deleteTestRoot(root);
+      await deleteWorkspaceTestRoot(root);
     });
     SharedPreferences.setMockInitialValues({'language': 'en'});
     await UserStorage.initL10n();
@@ -125,7 +125,7 @@ void main() {
     PathProviderPlatform.instance = WorkspaceTestPaths(root.path);
     addTearDown(() async {
       PathProviderPlatform.instance = previous;
-      await _deleteTestRoot(root);
+      await deleteWorkspaceTestRoot(root);
     });
     SharedPreferences.setMockInitialValues({'language': 'en'});
     await UserStorage.initL10n();
@@ -212,12 +212,4 @@ void main() {
     expect((await oldTask())?.status, 'completed');
     await router.sendMessage('').drain<void>();
   });
-}
-
-Future<void> _deleteTestRoot(Directory root) async {
-  try {
-    await root.delete(recursive: true);
-  } on PathNotFoundException {
-    if (await root.exists()) await root.delete(recursive: true);
-  }
 }
