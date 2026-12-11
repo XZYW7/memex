@@ -77,8 +77,8 @@ class PeerStore:
         if any(not isinstance(s, str) or not 1 <= len(s) <= 128 for s in (device, request_id)):
             raise ValueError("Missing device or request id")
         cards = request.get("cards")
-        if not isinstance(cards, list):
-            raise ValueError("Missing cards")
+        if not isinstance(cards, list) or len(cards) > 10000:
+            raise ValueError("Invalid card list")
         conflicts, seen = set(), set()
         with self.transaction() as db:
             if db.execute("SELECT value FROM settings WHERE name='key'").fetchone()[0] != key:
@@ -97,8 +97,9 @@ class PeerStore:
                 if not isinstance(payload, str) or len(payload.encode()) > MAX_CARD or revision(payload) != digest:
                     raise ValueError("Invalid card revision or size")
                 data = json.loads(payload)
-                if not isinstance(data, dict) or data.get("fact_id") != fact_id:
-                    raise ValueError("Card id mismatch")
+                if (not isinstance(data, dict) or data.get("fact_id") != fact_id
+                        or type(data.get("timestamp")) is not int or not isinstance(data.get("status"), str)):
+                    raise ValueError("Invalid card data")
                 if base is not None and (not isinstance(base, str) or not REVISION.fullmatch(base)):
                     raise ValueError("Invalid base revision")
                 row = db.execute("SELECT revision FROM cards WHERE id=?", (fact_id,)).fetchone()
@@ -117,7 +118,10 @@ class PeerStore:
                     if total > MAX_SNAPSHOT:
                         raise OverflowError("Workspace exceeds protocol v1 capacity")
                     result.append({"id": fact_id, "revision": digest, "payload": payload})
-            return {"requestId": request_id, "cards": result, "conflicts": sorted(conflicts)}
+            response = {"requestId": request_id, "cards": result, "conflicts": sorted(conflicts)}
+            if len(result) > 10000 or len(compact(response).encode()) > MAX_SNAPSHOT:
+                raise OverflowError("Response exceeds protocol v1 capacity")
+            return response
 
 
 class ReplayedRequest(ValueError):
@@ -141,6 +145,8 @@ def unseal(key, envelope, direction):
     if len(nonce) != 12 or len(tag) != 16:
         raise ValueError("Invalid envelope")
     plain = AESGCM(key).decrypt(nonce, decode(envelope["ciphertext"]) + tag, aad(direction))
+    if len(plain) > MAX_SNAPSHOT:
+        raise OverflowError("Message exceeds protocol v1 capacity")
     return json.loads(plain)
 
 
