@@ -68,7 +68,7 @@ class PeerTests(unittest.TestCase):
 
     def test_import_monthly_diaries_with_compact_dates_and_author_suffixes(self):
         root = self.root / "鹅卵石堆成的小屋"
-        october, december = root / "2026-10", root / "2026-12"
+        october, december = root / ("2026-10 " + "a" * 32), root / "2026-12"
         october.mkdir(parents=True)
         december.mkdir()
         entries = {
@@ -77,15 +77,19 @@ class PeerTests(unittest.TestCase):
             "20261207–七": (december, "# 20261207–七\n\n测试正文", "2026/12/07"),
             "2026年12月9日": (december, "# 2026年12月9日\n\n测试正文", "2026/12/09"),
             "20261009檬": (october, "# 20261009檬\n\n测试正文", "2026/10/09"),
+            "檬的1002": (october, "# 檬的1002\n\n测试正文", "2026/10/02"),
+            "261017檬": (october, "# 261017檬\n\n测试正文", "2026/10/17"),
+            "十月十四号檬": (october, "# 十月十四号檬\n\n测试正文", "2026/10/14"),
+            "9月30号檬": (october, "# 9月30号檬\n\n测试正文", "2026/09/30"),
         }
         for index, (title, (folder, markdown, _)) in enumerate(entries.items(), 1):
             (folder / f"{title} {index:032x}.md").write_text(markdown, encoding="utf-8")
-        for title in ("2026-12", "20260230", "2026120509"):
+        for title in ("2026-12", "20260230", "2026120509", "檬的1002"):
             (root / f"{title}.md").write_text(f"# {title}\n\n非日记索引", encoding="utf-8")
 
         results = import_folder(self.store, root)
         self.assertEqual(results["added"], len(entries))
-        self.assertEqual(results["skipped"], 3)
+        self.assertEqual(results["skipped"], 4)
         delivered = self.sync()["cards"]
         self.assertEqual(len(delivered), len(entries))
         cards = {json.loads(item["payload"])["title"]: json.loads(item["payload"]) for item in delivered}

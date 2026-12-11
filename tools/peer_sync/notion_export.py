@@ -10,16 +10,49 @@ from peer import compact, MAX_CARD, revision
 
 PAGE = re.compile(r"(?:^| )([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$", re.I)
 DATE = re.compile(r"(?<!\d)(20\d\d)[-./年](\d{1,2})[-./月](\d{1,2})(?!\d)")
-COMPACT_DATE = re.compile(r"^(20\d{2})(\d{2})(\d{2})(?!\d)")
+AUTHOR_PREFIX = r"^(?:[七檬]的?\s*)?"
+COMPACT_DATE = re.compile(AUTHOR_PREFIX + r"(20\d{2})(\d{2})(\d{2})(?!\d)")
+SHORT_DATE = re.compile(AUTHOR_PREFIX + r"(?:(\d{2}))?(\d{2})(\d{2})(?!\d)")
+MONTH_DIR = re.compile(r"(20\d{2})[-./年](?:0?[1-9]|1[0-2])月?")
+CHINESE_DIGITS = "一二三四五六七八九"
+MONTH_DAY = re.compile(AUTHOR_PREFIX + r"([\d一二三四五六七八九十]{1,2})月([\d一二三四五六七八九十]{1,3})[日号]")
 
 
-def journal_date(title):
-    match = COMPACT_DATE.match(title) or DATE.search(title)
-    if match:
-        try:
-            return date(*(int(part) for part in match.groups()))
-        except ValueError:
+def month_folder_year(folder, root):
+    while True:
+        match = MONTH_DIR.fullmatch(PAGE.sub("", folder.name).strip())
+        if match:
+            return int(match[1])
+        if folder == root:
             return None
+        folder = folder.parent
+
+
+def calendar_number(value):
+    if value.isdecimal():
+        return int(value)
+    tens, ten, ones = value.partition("十")
+    if not ten:
+        return CHINESE_DIGITS.index(value) + 1
+    return (CHINESE_DIGITS.index(tens) + 1 if tens else 1) * 10 + (CHINESE_DIGITS.index(ones) + 1 if ones else 0)
+
+
+def journal_date(title, folder_year):
+    full = COMPACT_DATE.match(title) or DATE.search(title)
+    try:
+        if full:
+            return date(*(int(part) for part in full.groups()))
+        if folder_year is None:
+            return None
+        short = SHORT_DATE.match(title)
+        if short:
+            year = 2000 + int(short[1]) if short[1] else folder_year
+            return date(year, int(short[2]), int(short[3]))
+        month_day = MONTH_DAY.match(title)
+        if month_day:
+            return date(folder_year, calendar_number(month_day[1]), calendar_number(month_day[2]))
+    except ValueError:
+        return None
     return None
 
 
@@ -48,7 +81,8 @@ def import_folder(store, directory):
         has_title = first.startswith("# ")
         title = first[2:].strip() if has_title else name
         body = rest.strip() if has_title else text.strip()
-        day = journal_date(title) or journal_date(name)
+        year = month_folder_year(path.parent, root)
+        day = journal_date(title, year) or journal_date(name, year)
         if day is None or not body:
             counts["skipped"] += 1
             continue
