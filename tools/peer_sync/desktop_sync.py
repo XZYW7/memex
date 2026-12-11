@@ -48,6 +48,11 @@ class SyncWindow:
         ttk.Separator(pane).pack(fill="x", pady=14)
         ttk.Label(pane, text="Notion 日记", font=("", 15, "bold")).pack(anchor="w")
         ttk.Label(pane, text="选择已解压的 Markdown 导出目录。按日期识别日记，重复导入会保留同步后的编辑。", wraplength=420).pack(anchor="w", pady=5)
+        self.author = tk.StringVar()
+        fields = ttk.Frame(pane)
+        fields.pack(anchor="w", pady=(0, 8))
+        ttk.Label(fields, text="共享日记署名（个人日记留空）").pack(side="left", padx=(0, 8))
+        ttk.Entry(fields, width=8, textvariable=self.author).pack(side="left")
         self.import_button = ttk.Button(pane, text="导入日记目录…", command=self.import_diary)
         self.import_button.pack(anchor="w")
         self.status = tk.StringVar(value="连接已关闭")
@@ -118,8 +123,11 @@ class SyncWindow:
         directory = filedialog.askdirectory(title="选择 Notion 日记 Markdown 目录")
         if directory:
             try:
-                counts = import_folder(self.store, directory)
-                self.status.set("新增 {added}，更新 {updated}，未变化 {unchanged}，双方已编辑 {conflicts}，跳过 {skipped}".format(**counts))
+                counts = import_folder(self.store, directory, author=self.author.get().strip() or None)
+                self.status.set(
+                    "新增 {added}，更新 {updated}，未变化 {unchanged}，双方已编辑 {conflicts}\n"
+                    "跳过 {skipped}，署名不匹配 {skipped_authorship}".format(**counts)
+                )
             except (ValueError, OSError) as error:
                 self.status.set(str(error))
 

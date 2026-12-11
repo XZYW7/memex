@@ -12,56 +12,38 @@ PAGE = re.compile(r"(?:^| )([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]
 DATE = re.compile(r"(?<!\d)(20\d\d)[-./年](\d{1,2})[-./月](\d{1,2})(?!\d)")
 AUTHOR_PREFIX = r"^(?:[七檬]的?\s*)?"
 COMPACT_DATE = re.compile(AUTHOR_PREFIX + r"(20\d{2})(\d{2})(\d{2})(?!\d)")
-SHORT_DATE = re.compile(AUTHOR_PREFIX + r"(?:(\d{2}))?(\d{2})(\d{2})(?!\d)")
-MONTH_DIR = re.compile(r"(20\d{2})[-./年](?:0?[1-9]|1[0-2])月?")
-CHINESE_DIGITS = "一二三四五六七八九"
-MONTH_DAY = re.compile(AUTHOR_PREFIX + r"([\d一二三四五六七八九十]{1,2})月([\d一二三四五六七八九十]{1,3})[日号]")
+AUTHOR_PATTERNS = (
+    re.compile(r"^([七檬])(?:的|[\s:：·\-–—]|(?=\d))"),
+    re.compile(r"[\d日号\s:：·\-–—]([七檬])$"),
+)
 
 
-def month_folder_year(folder, root):
-    while True:
-        match = MONTH_DIR.fullmatch(PAGE.sub("", folder.name).strip())
-        if match:
-            return int(match[1])
-        if folder == root:
-            return None
-        folder = folder.parent
+def title_authors(title):
+    return {match[1] for pattern in AUTHOR_PATTERNS if (match := pattern.search(title))}
 
 
-def calendar_number(value):
-    if value.isdecimal():
-        return int(value)
-    tens, ten, ones = value.partition("十")
-    if not ten:
-        return CHINESE_DIGITS.index(value) + 1
-    return (CHINESE_DIGITS.index(tens) + 1 if tens else 1) * 10 + (CHINESE_DIGITS.index(ones) + 1 if ones else 0)
-
-
-def journal_date(title, folder_year):
+def journal_date(title):
     full = COMPACT_DATE.match(title) or DATE.search(title)
     try:
         if full:
             return date(*(int(part) for part in full.groups()))
-        if folder_year is None:
-            return None
-        short = SHORT_DATE.match(title)
-        if short:
-            year = 2000 + int(short[1]) if short[1] else folder_year
-            return date(year, int(short[2]), int(short[3]))
-        month_day = MONTH_DAY.match(title)
-        if month_day:
-            return date(folder_year, calendar_number(month_day[1]), calendar_number(month_day[2]))
     except ValueError:
         return None
     return None
 
 
-def import_folder(store, directory):
+def import_folder(store, directory, *, author=None):
     root = Path(directory)
     if not root.is_dir():
         raise ValueError("请选择解压后的 Notion 日记目录")
-    counts = dict(added=0, updated=0, unchanged=0, conflicts=0, skipped=0)
-    for path in sorted(root.rglob("*.md")):
+    if author not in (None, "七", "檬"):
+        raise ValueError("请填写页面标题里的署名")
+    paths = sorted(root.rglob("*.md"))
+    if author is None and any(title_authors(PAGE.sub("", path.stem).strip()) for path in paths):
+        raise ValueError("这个目录含有署名日记，请先填写要导入的署名")
+
+    counts = dict(added=0, updated=0, unchanged=0, conflicts=0, skipped=0, skipped_authorship=0)
+    for path in paths:
         if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
             counts["skipped"] += 1
             continue
@@ -81,10 +63,13 @@ def import_folder(store, directory):
         has_title = first.startswith("# ")
         title = first[2:].strip() if has_title else name
         body = rest.strip() if has_title else text.strip()
-        year = month_folder_year(path.parent, root)
-        day = journal_date(title, year) or journal_date(name, year)
+        day = journal_date(title) or journal_date(name)
         if day is None or not body:
             counts["skipped"] += 1
+            continue
+        signatures = title_authors(title) | title_authors(name)
+        if (author is not None and signatures != {author}) or (author is None and signatures):
+            counts["skipped_authorship"] += 1
             continue
         outcome = import_page(store, source, day, title, body)
         counts[outcome] += 1
