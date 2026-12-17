@@ -126,6 +126,8 @@ android {
             dimension = "market"
             applicationId = globalDevApplicationId
             manifestPlaceholders["appLabel"] = "Memex Dev"
+            // Allow optimized Dev builds to upgrade the existing debug-signed app.
+            signingConfig = signingConfigs.getByName("debug")
         }
         create("cnDev") {
             dimension = "market"

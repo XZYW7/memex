@@ -1266,9 +1266,14 @@ class _AgentChatDialogState extends State<AgentChatDialog>
       },
       onError: (Object error) {
         if (!mounted) return;
+        _chatEventBatcher.flush();
         if (requestId != null) _turns.fail(requestId!);
         _turns.finishRun(runId);
         setState(() {
+          if (!_turns.hasRunning) {
+            final primary = _lastPrimaryItem();
+            if (primary is AIMessageItem) primary.isStreaming = false;
+          }
           _items.add(ErrorItem(error.toString()));
           _restoringRun = false;
         });
@@ -1280,17 +1285,18 @@ class _AgentChatDialogState extends State<AgentChatDialog>
           _runSubscriptions.remove(runId);
         }
         if (!mounted) return;
+        // Apply the last buffered chunks before switching to finished rendering.
+        _chatEventBatcher.flush();
         _turns.finishPreparation(requestId);
         _turns.finishRun(runId);
         setState(() {
           _restoringRun = false;
           // Do not finish another stream's currently rendering reply.
           if (!_turns.hasRunning) {
-            if (_items.isNotEmpty && _items.last is AIMessageItem) {
-              (_items.last as AIMessageItem).isStreaming = false;
-            }
             final primary = _lastPrimaryItem();
-            if (primary is ProcessItem) {
+            if (primary is AIMessageItem) {
+              primary.isStreaming = false;
+            } else if (primary is ProcessItem) {
               primary.isFinished = true;
               primary.isExpanded = false;
             }
@@ -1587,6 +1593,15 @@ class _AgentChatDialogState extends State<AgentChatDialog>
     _chatEventBatcher.add(event);
   }
 
+  void _finishAssistantReply(String turnId) {
+    final index = _items.lastIndexWhere(
+      (item) => item is AIMessageItem && item.turnId == turnId,
+    );
+    if (index >= 0) {
+      (_items[index] as AIMessageItem).isStreaming = false;
+    }
+  }
+
   void _applyChatEvent(ChatEvent event) {
     if (event is ChatAgentStartedEvent) {
         _messageFocusNode.unfocus();
@@ -1597,6 +1612,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
       }
       if (event is ChatAgentStoppedEvent) {
         _restoringRun = false;
+        _finishAssistantReply(event.turnId);
         _forceNextChatScroll = true;
         return;
       }
@@ -1689,6 +1705,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
           _nextResponseStartsNewMessage = false;
         }
       } else if (event is ChatErrorEvent) {
+        _finishAssistantReply(event.turnId);
         final primary = _lastPrimaryItem();
         if (primary is ProcessItem && !_turns.hasRunning) {
           primary.isFinished = true;
@@ -2983,48 +3000,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
                         ).copyWith(topLeft: const Radius.circular(4)),
                         border: Border.all(color: const Color(0xFFF7F8FA)),
                       ),
-                      child: MarkdownBody(
-                        data: item.text,
-                        selectable: true,
-                        softLineBreak: true,
-                        styleSheet: MarkdownStyleSheet(
-                          p: const TextStyle(
-                            fontSize: 14,
-                            color: AppColors.textSecondary,
-                            height: 1.5,
-                          ),
-                          strong: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
-                          em: const TextStyle(fontStyle: FontStyle.italic),
-                          listBullet: const TextStyle(color: AppColors.primary),
-                          code: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.textPrimary,
-                            backgroundColor: Color(0xFFF7F8FA),
-                            fontFamily: 'monospace',
-                          ),
-                          codeblockDecoration: BoxDecoration(
-                            color: const Color(0xFFF7F8FA),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          blockquote: const TextStyle(
-                            color: AppColors.textSecondary,
-                            fontStyle: FontStyle.italic,
-                          ),
-                          blockquoteDecoration: BoxDecoration(
-                            color: const Color(0xFFF7F8FA),
-                            borderRadius: BorderRadius.circular(8),
-                            border: const Border(
-                              left: BorderSide(
-                                color: AppColors.primary,
-                                width: 3,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      child: _buildAssistantText(item),
                     ),
                   if (item.artifacts.isNotEmpty)
                     _buildAssistantArtifactSection(item.artifacts),
@@ -3153,7 +3129,12 @@ class _AgentChatDialogState extends State<AgentChatDialog>
                           children: [
                             if (item.thinkingItems.isNotEmpty) ...[
                               const SizedBox(height: 12),
-                              ...item.thinkingItems.map(_buildThinkingItem),
+                              for (final thought in item.thinkingItems)
+                                _buildThinkingItem(
+                                  thought,
+                                  isStreaming: !item.isFinished &&
+                                      identical(item.children.last, thought),
+                                ),
                             ],
                             if (item.toolCalls.isNotEmpty)
                               _buildToolTraceList(item.toolCalls),
@@ -4164,7 +4145,61 @@ class _AgentChatDialogState extends State<AgentChatDialog>
     return '$childName · $countLabel';
   }
 
-  Widget _buildThinkingItem(ThinkingItem item) {
+  Widget _buildAssistantText(AIMessageItem item) {
+    const bodyStyle = TextStyle(
+      fontSize: 14,
+      color: AppColors.textSecondary,
+      height: 1.5,
+    );
+    // Parsing every growing Markdown prefix blocks rendering during long replies.
+    if (item.isStreaming) return Text(item.text, style: bodyStyle);
+    return MarkdownBody(
+      data: item.text,
+      selectable: true,
+      softLineBreak: true,
+      styleSheet: MarkdownStyleSheet(
+        p: bodyStyle,
+        strong: const TextStyle(
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary,
+        ),
+        em: const TextStyle(fontStyle: FontStyle.italic),
+        listBullet: const TextStyle(color: AppColors.primary),
+        code: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textPrimary,
+          backgroundColor: Color(0xFFF7F8FA),
+          fontFamily: 'monospace',
+        ),
+        codeblockDecoration: BoxDecoration(
+          color: const Color(0xFFF7F8FA),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        blockquote: const TextStyle(
+          color: AppColors.textSecondary,
+          fontStyle: FontStyle.italic,
+        ),
+        blockquoteDecoration: BoxDecoration(
+          color: const Color(0xFFF7F8FA),
+          borderRadius: BorderRadius.circular(8),
+          border: const Border(
+            left: BorderSide(
+              color: AppColors.primary,
+              width: 3,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThinkingItem(ThinkingItem item, {required bool isStreaming}) {
+    const thoughtStyle = TextStyle(
+      fontSize: 12,
+      color: AppColors.textSecondary,
+      fontStyle: FontStyle.italic,
+      height: 1.4,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       child: Column(
@@ -4185,17 +4220,13 @@ class _AgentChatDialogState extends State<AgentChatDialog>
             ],
           ),
           const SizedBox(height: 4),
-          MarkdownBody(
-            data: item.text,
-            styleSheet: MarkdownStyleSheet(
-              p: const TextStyle(
-                fontSize: 12,
-                color: AppColors.textSecondary,
-                fontStyle: FontStyle.italic,
-                height: 1.4,
-              ),
+          if (isStreaming)
+            Text(item.text, style: thoughtStyle)
+          else
+            MarkdownBody(
+              data: item.text,
+              styleSheet: MarkdownStyleSheet(p: thoughtStyle),
             ),
-          ),
         ],
       ),
     );
