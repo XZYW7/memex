@@ -132,7 +132,7 @@ class SearchDao {
     if (ftsQuery.isEmpty) return [];
     final results = await _db.customSelect(
       '''SELECT fact_id,
-             snippet(card_fts, 2, '<b>', '</b>', '...', 32) AS content_snippet,
+             snippet(card_fts, 3, '<b>', '</b>', '...', 32) AS content_snippet,
              snippet(card_fts, 1, '<b>', '</b>', '...', 32) AS title_snippet,
              rank
       FROM card_fts WHERE card_fts MATCH ? ORDER BY rank LIMIT ?''',

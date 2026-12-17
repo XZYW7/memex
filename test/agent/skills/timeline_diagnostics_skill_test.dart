@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/agent/skills/timeline_diagnostics/timeline_diagnostics_skill.dart';
 import 'package:memex/data/services/file_system_service.dart';
+import 'package:memex/db/app_database.dart';
 import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/utils/time_context.dart';
 import 'package:memex/utils/user_storage.dart';
@@ -41,6 +43,38 @@ void main() {
           'inspect_timeline_card',
         ],
       );
+    });
+
+    test('search returns the matching diary text instead of the source tag',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      AppDatabase.setTestInstance(db);
+      addTearDown(AppDatabase.closeCurrent);
+      final card = CardData(
+        factId: cardId,
+        timestamp: _recordTimestamp,
+        status: 'completed',
+        title: '20260610-七',
+        tags: const ['Notion'],
+        fact: 'Visited a quiet orchard after work.',
+        uiConfigs: const [],
+      );
+      await FileSystemService.instance.safeWriteCardFile(userId, cardId, card);
+      await db.searchDao.upsertCardFts(
+        factId: cardId,
+        title: card.title!,
+        tags: card.tags.join(' '),
+        content: card.fact!,
+        insight: '',
+      );
+
+      final result = await TimelineDiagnosticsSkill.searchTimelineCards(
+        query: 'orchard',
+        userId: userId,
+      );
+      expect(result, contains(cardId));
+      expect(result, contains('quiet orchard after work'));
+      expect(result, isNot(contains('Snippet: Notion')));
     });
 
     test('search without query returns recent cards with local time', () async {
