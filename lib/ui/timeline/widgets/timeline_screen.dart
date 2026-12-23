@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
@@ -7,10 +8,13 @@ import 'package:go_router/go_router.dart';
 import 'package:memex/config/app_config.dart';
 import 'package:memex/domain/models/timeline_card_model.dart';
 import 'package:memex/db/app_database.dart';
+import 'package:memex/l10n/notion_diary_labels.dart';
 import 'package:memex/ui/card_attachments/card_attachment_data.dart';
 import 'package:memex/ui/card_attachments/card_attachment_factory.dart';
+import 'package:memex/ui/core/themes/app_colors.dart';
 import 'package:memex/ui/core/widgets/html_webview_card.dart';
 import 'package:memex/ui/core/widgets/viewport_gated.dart';
+import 'package:memex/ui/diary/widgets/diary_editor_screen.dart';
 import 'package:memex/ui/main_screen/widgets/action_center_sheet.dart';
 
 import 'package:memex/ui/core/cards/native_card_factory.dart';
@@ -46,6 +50,8 @@ class TimelineScreen extends StatefulWidget {
   final PersonaAvatarViewModel personaAvatarViewModel;
   final VoidCallback onInputTap;
   final VoidCallback? onRefreshAction;
+  final Future<void> Function(BuildContext, {required MemexRouter router})
+      diaryEditor;
 
   const TimelineScreen({
     super.key,
@@ -54,6 +60,7 @@ class TimelineScreen extends StatefulWidget {
     required this.personaAvatarViewModel,
     required this.onInputTap,
     this.onRefreshAction,
+    this.diaryEditor = openDiaryEditor,
   });
 
   @override
@@ -246,6 +253,40 @@ class TimelineScreenState extends State<TimelineScreen> {
     _scrollTagIntoView(index, widget.viewModel);
   }
 
+  Widget _buildWriteDiaryAction() {
+    final label = UserStorage.l10n.diaryWriteTitle;
+    final compact = MediaQuery.sizeOf(context).width < 350 ||
+        MediaQuery.textScalerOf(context).scale(13) > 17;
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: !compact,
+      child: TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.primary,
+          backgroundColor: AppColors.iconBgLight,
+          minimumSize: const Size(36, 36),
+          maximumSize: const Size(128, 36),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        onPressed: () => widget.diaryEditor(context, router: MemexRouter()),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.edit_note_rounded, size: 20),
+            if (!compact) ...[
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildChromeHeader() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -263,12 +304,18 @@ class TimelineScreenState extends State<TimelineScreen> {
                       ),
                     ),
                   ),
-                  // Header actions: notification, companion, user avatar
+                  // Header actions: diary, notification, companion, user avatar
                   SizedBox(
                     height: 36,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (!kIsWeb &&
+                            (defaultTargetPlatform == TargetPlatform.android ||
+                                defaultTargetPlatform == TargetPlatform.windows)) ...[
+                          _buildWriteDiaryAction(),
+                          const SizedBox(width: 6),
+                        ],
                         // Notification button
                         if (AppDatabase.isInitialized)
                           ListenableBuilder(

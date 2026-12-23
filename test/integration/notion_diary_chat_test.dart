@@ -10,6 +10,7 @@ import 'package:memex/agent/super_agent/diary_recall_hook.dart';
 import 'package:memex/data/services/notion_diary/diary_cache.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/notion_reader.dart';
+import 'package:memex/domain/models/diary_draft.dart';
 import 'package:path/path.dart' as p;
 
 const _user = 'diary-owner';
@@ -22,6 +23,109 @@ const _token = 'synthetic-notion-token';
 const _question = '2026年1月2日我在日记里写了什么？';
 
 void main() {
+  test('save and append on one device, then recall on a separate device',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('memex-two-devices-');
+    final mutations = <String>[];
+    final paragraphs = <String>[];
+    final timestamp = DateTime.now().toUtc().toIso8601String();
+    final metadata = _notionResponse('/v1/pages/$_ownDay')
+      ..['last_edited_time'] = '2026-01-02T18:45:00Z';
+    Future<http.Response> notion(http.Request req) async {
+      expect(req.url.origin, 'https://api.notion.com');
+      expect(req.headers['Authorization'], 'Bearer $_token');
+      const blocks = '/v1/blocks/$_personal/children';
+      final path = req.url.path;
+      http.Response respond(Map data) =>
+          http.Response.bytes(utf8.encode(jsonEncode(data)), 200);
+      if (req.method == 'GET') {
+        if (path == blocks) {
+          if (paragraphs.isEmpty) return respond({'results': []});
+          final list = _notionResponse(path);
+          // A rapid second edit may keep the very same timestamp.
+          list['results'].single['last_edited_time'] = timestamp;
+          return respond(list);
+        }
+        if (path == '/v1/pages/$_personal') return respond({'id': _personal});
+        if (path == '/v1/pages/$_ownDay/markdown') {
+          return respond({'markdown': paragraphs.join('\n\n')});
+        }
+        return respond(_notionResponse(path));
+      }
+      mutations.add('${req.method} $path');
+      final data = jsonDecode(utf8.decode(req.bodyBytes)) as Map;
+      final paragraph = data['children'].single['paragraph'];
+      paragraphs
+          .add(paragraph['rich_text'].single['text']['content'] as String);
+      if (req.method == 'POST') {
+        expect(data['parent']['page_id'], _personal);
+        expect(data['properties']['title']['title'].single['text']['content'],
+            '2026-01-02');
+        return respond(metadata);
+      }
+      return respond({
+        'results': [
+          {
+            'id': _otherDay,
+            'type': 'paragraph',
+            'parent': {'type': 'page_id', 'page_id': _ownDay},
+            'last_edited_time': '2026-01-02T18:45:00Z',
+          }
+        ]
+      });
+    }
+
+    NotionReader client(String token) => NotionReader(token,
+        interval: Duration.zero, client: MockClient(notion));
+    NotionDiaryService device(String name) => NotionDiaryService(
+          user: () async => _user,
+          vault: _MemoryVault(),
+          cache: (_, config) async =>
+              DiaryCache(p.join(dir.path, name), config.cacheKey),
+          reader: client,
+          writer: client,
+        );
+    final phone = device('phone');
+    final desktop = device('desktop');
+    addTearDown(() async {
+      phone.release();
+      desktop.release();
+      await dir.delete(recursive: true);
+    });
+    for (final app in [phone, desktop]) {
+      await app.connect(_user, token: _token, personal: _personal, shared: '');
+      await app.waitForRefresh();
+    }
+    desktop.release();
+    final editor = await phone.loadEditor(_user);
+    for (final text in ['早上去公园', '晚上看星星']) {
+      final draft = DiaryDraft(date: '2026-01-02', shared: false, text: text);
+      await phone.saveDraft(_user, editor.session, draft);
+      final receipt = await phone.write(_user, editor.session, draft);
+      expect(receipt.created, text == '早上去公园');
+      expect(receipt.url, 'https://www.notion.so/$_ownDay');
+      await phone.waitForRefresh();
+      if (receipt.created) {
+        await desktop.refresh(_user, automatic: true);
+        await desktop.waitForRefresh();
+        expect((await _ask(desktop, _question)).first, contains(text));
+        desktop.release();
+      }
+    }
+    expect(mutations, ['POST /v1/pages', 'PATCH /v1/blocks/$_ownDay/children']);
+    final immediate = await _ask(phone, _question);
+    expect(immediate.first, contains('晚上看星星'));
+    phone.release();
+    await desktop.refresh(_user, automatic: true);
+    await desktop.waitForRefresh();
+    final remote = await _ask(desktop, _question);
+    expect(remote.first, contains('早上去公园'));
+    expect(remote.first, contains('晚上看星星'));
+    expect(remote.first, contains('https://www.notion.so/$_ownDay'));
+    expect((await desktop.loadEditor(_user)).draft, isNull);
+    expect(mutations, hasLength(2));
+  });
+
   test('a home-chat question uses both authorized Notion sources directly',
       () async {
     final temp = await Directory.systemTemp.createTemp('memex-diary-chat-');
@@ -139,6 +243,14 @@ Map<String, dynamic> _notionResponse(String path) {
 
 class _MemoryVault extends DiaryVault {
   DiaryCredentials? value;
+  DiaryDraft? draft;
+  @override
+  Future<DiaryDraft?> readDraft(String uid) async => draft;
+  @override
+  Future<void> saveDraft(String uid, DiaryDraft? draft) async {
+    this.draft = draft;
+  }
+
   int reads = 0;
   @override
   Future<DiaryCredentials?> read(String uid) async {

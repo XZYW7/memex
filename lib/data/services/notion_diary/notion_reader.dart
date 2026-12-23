@@ -6,10 +6,31 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:synchronized/synchronized.dart';
 
+part 'notion_writer.dart';
+
 abstract interface class DiaryReader {
   Future<List<DiaryPage>> list(String rootId, {required bool shared});
   Future<String?> read(DiaryPage page);
   void close();
+}
+
+abstract interface class DiaryWriter {
+  static const maxLength = 100000;
+
+  Future<DiaryWriteResult> write({
+    required String rootId,
+    required bool shared,
+    required String date,
+    required String text,
+  });
+  void close();
+}
+
+class DiaryWriteResult {
+  const DiaryWriteResult({required this.page, required this.created});
+
+  final DiaryPage page;
+  final bool created;
 }
 
 class DiaryPage {
@@ -57,9 +78,20 @@ class DiaryReadException implements Exception {
   String toString() => 'DiaryReadException($code)';
 }
 
-typedef _Folder = ({String id, int? year, int? month});
+class _Folder {
+  const _Folder(this.id,
+      {this.parent, this.title, this.blockType, this.year, this.month});
+  final String id;
+  final _Folder? parent;
+  final String? title;
+  final String? blockType;
+  final int? year;
+  final int? month;
 
-class NotionReader implements DiaryReader {
+  String get pageId => blockType == null ? id : parent!.pageId;
+}
+
+class NotionReader implements DiaryReader, DiaryWriter {
   NotionReader(
     String token, {
     http.Client? client,
@@ -78,6 +110,7 @@ class NotionReader implements DiaryReader {
   final Duration interval;
   final Duration timeout;
   final _lock = Lock();
+  final _writeLock = Lock();
   final _sinceRequest = Stopwatch();
   final _containerOwners = <String, String>{};
   bool _closed = false;
@@ -130,23 +163,47 @@ class NotionReader implements DiaryReader {
   };
 
   @override
-  Future<List<DiaryPage>> list(String rootId, {required bool shared}) async {
-    final pending = Queue<_Folder>()
-      ..add((id: pageId(rootId), year: null, month: null));
-    final visited = <String>{};
+  Future<DiaryWriteResult> write({
+    required String rootId,
+    required bool shared,
+    required String date,
+    required String text,
+  }) =>
+      _writeLock.synchronized(() => _write(rootId, shared, date, text));
+
+  @override
+  Future<List<DiaryPage>> list(String rootId, {required bool shared}) async =>
+      (await _catalog(pageId(rootId), shared)).pages;
+
+  Future<({List<DiaryPage> pages, Map<String, _Folder> folders})> _catalog(
+    String root,
+    bool shared, {
+    DateTime? writeDay,
+  }) async {
+    final pending = Queue<_Folder>()..add(_Folder(root));
+    final folders = <String, _Folder>{};
     final pages = <String, DiaryPage>{};
+    final targetMonth = writeDay?.toIso8601String().substring(0, 7);
     while (pending.isNotEmpty) {
       final folder = pending.removeFirst();
-      if (!visited.add(folder.id)) continue;
+      if (folders.containsKey(folder.id)) continue;
+      folders[folder.id] = folder;
       await for (final block in _children(folder.id)) {
         if (_removed(block)) continue;
         final type = block['type'];
-        if (block['has_children'] == true && _containers.contains(type)) {
+        if (block['has_children'] == true &&
+            type is String &&
+            _containers.contains(type)) {
+          if (writeDay != null && !shared) continue;
           // A nested child page can identify either the immediate block or
           // the enclosing page as its parent. Accept only the observed path.
           final blockId = _apiId(block['id']);
-          _containerOwners[blockId] = _containerOwners[folder.id] ?? folder.id;
-          pending.add((id: blockId, year: folder.year, month: folder.month));
+          _containerOwners[blockId] = folder.pageId;
+          pending.add(_Folder(blockId,
+              parent: folder,
+              blockType: type,
+              year: folder.year,
+              month: folder.month));
           continue;
         }
         if (type != 'child_page') continue;
@@ -158,11 +215,21 @@ class NotionReader implements DiaryReader {
         final title = (child['title'] as String).trim();
         final subfolder = _subfolder(id, title, folder);
         if (subfolder != null) {
+          // A personal save is always in the configured root. In a shared
+          // tree, only visit the requested year and month on save.
+          if (writeDay != null &&
+              (!shared ||
+                  subfolder.year != writeDay.year ||
+                  (subfolder.month != null &&
+                      subfolder.month != writeDay.month))) {
+            continue;
+          }
           pending.add(subfolder);
           continue;
         }
         final date = _diaryDate(title, shared, folder.year, folder.month);
         if (date == null) continue;
+        if (targetMonth != null && !date.startsWith(targetMonth)) continue;
         final edited = block['last_edited_time'];
         if (edited is! String || DateTime.tryParse(edited)?.isUtc != true) {
           throw const DiaryReadException('invalid');
@@ -177,7 +244,9 @@ class NotionReader implements DiaryReader {
         );
       }
     }
-    return pages.values.toList()..sort((a, b) => b.date.compareTo(a.date));
+    final result = pages.values.toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return (pages: result, folders: folders);
   }
 
   static bool _removed(Map block) =>
@@ -288,13 +357,16 @@ class NotionReader implements DiaryReader {
 
   static _Folder? _subfolder(String id, String title, _Folder parent) {
     final y = _yearFolder.firstMatch(title);
-    if (y != null) return (id: id, year: int.parse(y[1]!), month: null);
+    if (y != null) {
+      return _Folder(id, year: int.parse(y[1]!), parent: parent, title: title);
+    }
     final m = _monthFolder.firstMatch(title);
     if (m == null || (m[1] == null && parent.month != null)) return null;
     final month = int.parse(m[2]!);
     final folderYear = m[1] == null ? parent.year : int.parse(m[1]!);
     if (folderYear == null || month < 1 || month > 12) return null;
-    return (id: id, year: folderYear, month: month);
+    return _Folder(id,
+        year: folderYear, month: month, parent: parent, title: title);
   }
 
   static int _number(String text) {
@@ -349,8 +421,18 @@ class NotionReader implements DiaryReader {
 
   Future<Map<String, dynamic>> _get(String path,
           [Map<String, String>? query]) =>
+      _request('GET', path, query: query);
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    List<int>? body,
+  }) =>
       _lock.synchronized(() async {
         final uri = Uri.https('api.notion.com', '/v1/$path', query);
+        final writing = method != 'GET';
+        final failure = writing ? 'uncertain' : 'network';
         for (var attempt = 0;; attempt++) {
           if (_sinceRequest.isRunning) {
             final wait = interval - _sinceRequest.elapsed;
@@ -362,38 +444,48 @@ class NotionReader implements DiaryReader {
             ..start();
           final abort = Completer<void>();
           try {
-            return await _send(uri, abort.future).timeout(timeout,
+            return await _send(method, uri, abort.future, body).timeout(timeout,
                 onTimeout: () {
               abort.complete();
-              throw const DiaryReadException('network');
+              throw DiaryReadException(failure);
             });
           } on _Retry catch (retry) {
-            if (attempt >= 2 || retry.seconds > 30) {
+            // A timed-out append or create may already have committed.
+            if (writing || attempt >= 2 || retry.seconds > 30) {
               throw DiaryReadException(retry.code);
             }
             await Future<void>.delayed(Duration(seconds: retry.seconds));
           } on DiaryReadException {
             rethrow;
           } on FormatException {
-            throw const DiaryReadException('invalid');
+            throw DiaryReadException(writing ? 'uncertain' : 'invalid');
           } on Exception {
-            throw const DiaryReadException('network');
+            throw DiaryReadException(failure);
           }
         }
       });
 
-  Future<Map<String, dynamic>> _send(Uri uri, Future<void> abort) async {
-    final request = http.AbortableRequest('GET', uri, abortTrigger: abort)
+  Future<Map<String, dynamic>> _send(
+      String method, Uri uri, Future<void> abort, List<int>? body) async {
+    final writing = method != 'GET';
+    final request = http.AbortableRequest(method, uri, abortTrigger: abort)
       ..followRedirects = false
       ..headers.addAll({
         'Accept': 'application/json',
         'Authorization': 'Bearer $_token',
         'Notion-Version': '2026-12-01',
       });
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json; charset=utf-8';
+      request.bodyBytes = body;
+    }
     final response = await _client.send(request);
     final status = response.statusCode;
-    if (status != 200) {
+    if (status != 200 && !(writing && status == 201)) {
       await response.stream.listen(null).cancel();
+      if (writing && (status < 400 || status == 408 || status >= 500)) {
+        throw const DiaryReadException('uncertain');
+      }
       if (status == 429 || const {500, 502, 503, 504, 529}.contains(status)) {
         final seconds = int.tryParse(response.headers['retry-after'] ?? '');
         throw _Retry(status == 429 ? 'rate' : 'network',
@@ -403,6 +495,7 @@ class NotionReader implements DiaryReader {
         401 => 'auth',
         403 => 'permission',
         404 => 'missing',
+        409 when writing => 'changed',
         413 => 'large',
         _ => 'invalid',
       });
@@ -410,13 +503,13 @@ class NotionReader implements DiaryReader {
     final bytes = BytesBuilder(copy: false);
     await for (final part in response.stream) {
       if (bytes.length + part.length > 8 * 1024 * 1024) {
-        throw const DiaryReadException('large');
+        throw DiaryReadException(writing ? 'uncertain' : 'large');
       }
       bytes.add(part);
     }
     final data = jsonDecode(utf8.decode(bytes.takeBytes()));
     if (data is! Map<String, dynamic>) {
-      throw const DiaryReadException('invalid');
+      throw DiaryReadException(writing ? 'uncertain' : 'invalid');
     }
     return data;
   }

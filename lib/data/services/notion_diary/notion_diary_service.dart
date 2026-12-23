@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:memex/domain/models/diary_draft.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:synchronized/synchronized.dart';
+import 'package:uuid/uuid.dart';
 import 'diary_cache.dart';
 import 'diary_query.dart';
 import 'notion_reader.dart';
@@ -36,6 +38,8 @@ class _Session {
   String? error;
   int total, skipped = 0;
   DiaryQuery? priority;
+  final writtenPages = <String>{};
+  bool rescan = false;
 
   _Session(this.uid, this.config, this.cache, this.entries, this.lastUpdated)
       : total = entries.length;
@@ -52,6 +56,7 @@ class _Session {
 
 typedef CacheFactory = Future<DiaryCache> Function(String, DiaryCredentials);
 typedef ReaderFactory = DiaryReader Function(String);
+typedef WriterFactory = DiaryWriter Function(String);
 
 /// Foreground and query-driven, independent of LAN pairing and the capture
 /// pipeline. The authority is always the account's selected Notion page tree.
@@ -63,6 +68,7 @@ class NotionDiaryService {
   final DiaryVault vault;
   final CacheFactory _cache;
   final ReaderFactory _reader;
+  final WriterFactory _writer;
   final Future<String?> Function() _user;
   final Lock _lock = Lock();
   final Map<String, int> _versions = {};
@@ -73,14 +79,18 @@ class NotionDiaryService {
   Stream<DiaryStatus> get changes => _events.stream;
   _Session? _session;
   String? _loadedUid;
+  String? _editor;
+  DiaryWriter? _writing;
   NotionDiaryService(
       {this.enabled = true,
       this.vault = const DiaryVault(),
       CacheFactory cache = DiaryCache.open,
       ReaderFactory? reader,
+      WriterFactory? writer,
       Future<String?> Function() user = UserStorage.getUserId})
       : _cache = cache,
         _reader = reader ?? ((key) => NotionReader(key)),
+        _writer = writer ?? ((key) => NotionReader(key)),
         _user = user;
 
   Future<void> _check(String uid) async {
@@ -94,6 +104,9 @@ class NotionDiaryService {
     if (_loadedUid != null) _invalidate(_loadedUid!);
     _session = null;
     _loadedUid = null;
+    _editor = null;
+    _writing?.close();
+    _writing = null;
     session?.reader?.close();
     if (session != null) _events.add(const DiaryStatus());
   }
@@ -160,14 +173,132 @@ class NotionDiaryService {
     });
   }
 
-  Future<void> disconnect(String uid) => _lock.synchronized(() async {
+  Future<void> disconnect(String uid, {bool deleteDraft = false}) =>
+      _lock.synchronized(() async {
         await _check(uid);
         final old = await vault.read(uid);
         if (_loadedUid == uid) release();
         _invalidate(uid);
         await vault.delete(uid);
+        if (deleteDraft) await vault.saveDraft(uid, null);
         if (old != null) await (await _cache(uid, old)).clear();
       });
+
+  Future<DiaryEditorState> loadEditor(String uid) async {
+    final s = await _load(uid);
+    return _lock.synchronized(() async {
+      if (_writing != null) throw const DiaryReadException('busy');
+      final draft = await vault.readDraft(uid);
+      await _check(uid);
+      if (uid != _loadedUid || !identical(_session, s)) {
+        throw const DiaryReadException('account');
+      }
+      final id = _editor = const Uuid().v4();
+      return DiaryEditorState(
+        session: id,
+        personal: s?.config.personal.isNotEmpty ?? false,
+        shared: s?.config.shared.isNotEmpty ?? false,
+        draft: draft,
+      );
+    });
+  }
+
+  Future<void> _checkEditor(String uid, String editor) async {
+    await _check(uid);
+    if (_loadedUid != uid || _editor != editor) {
+      throw const DiaryReadException('account');
+    }
+    if (_writing != null) throw const DiaryReadException('busy');
+  }
+
+  Future<void> saveDraft(String uid, String editor, DiaryDraft? draft) =>
+      _lock.synchronized(() async {
+        await _checkEditor(uid, editor);
+        await vault.saveDraft(uid, draft);
+      });
+
+  /// The editor is the only caller. Persist an uncertain submission *before*
+  /// network I/O so that even a process death cannot silently replay a write.
+  Future<DiaryReceipt> write(
+      String uid, String editor, DiaryDraft draft) async {
+    final (s, writer, root) = await _lock.synchronized(() async {
+      await _checkEditor(uid, editor);
+      final s = _session;
+      if (s == null) throw const DiaryReadException('source');
+      final root = draft.shared ? s.config.shared : s.config.personal;
+      if (root.isEmpty) throw const DiaryReadException('source');
+      if (draft.text.trim().isEmpty) throw const DiaryReadException('invalid');
+      final stored = await vault.readDraft(uid);
+      if (stored == null ||
+          stored.date != draft.date ||
+          stored.shared != draft.shared ||
+          stored.text != draft.text ||
+          stored.uncertain != draft.uncertain) {
+        throw const DiaryReadException('changed');
+      }
+      await vault.saveDraft(uid, draft.pending());
+      await _checkEditor(uid, editor);
+      final writer = _writing = _writer(s.config.token);
+      return (s, writer, root);
+    });
+
+    // Keep the account lock free for disconnects and foreground reads.
+    DiaryWriteResult? result;
+    String? failure;
+    try {
+      result = await writer.write(
+        rootId: root,
+        shared: draft.shared,
+        date: draft.date,
+        text: draft.text,
+      );
+    } on DiaryReadException catch (e) {
+      failure = e.code;
+    } catch (_) {
+      failure = 'uncertain';
+    } finally {
+      writer.close();
+    }
+    return _lock.synchronized(() async {
+      if (!identical(writer, _writing)) {
+        throw const DiaryReadException('account');
+      }
+      _writing = null;
+      await _guard(s);
+      final saved = result;
+      if (saved == null) {
+        if (failure != 'uncertain') {
+          try {
+            await vault.saveDraft(uid, draft);
+          } catch (_) {
+            throw const DiaryReadException('storage');
+          }
+        }
+        throw DiaryReadException(failure ?? 'uncertain');
+      }
+      // Once Notion has acknowledged the content, a local cleanup error must
+      // never be presented as a failed upload. The retained draft is flagged.
+      try {
+        await vault.saveDraft(uid, null);
+      } catch (_) {}
+      await _guard(s);
+      s.writtenPages.add(saved.page.id);
+      // A cached page may still contain only the pre-append text. Wait for
+      // the verified Notion copy before using it as fresh evidence.
+      s.entries.remove(saved.page.id);
+      if (s.refresh == null) {
+        _start(s, force: true);
+      } else {
+        // A long initial import may have listed the account before this save.
+        // Resume it from the on-disk cache with the new page at the front.
+        s.rescan = true;
+        s.reader?.close();
+      }
+      return DiaryReceipt(
+          url: 'https://www.notion.so/${saved.page.id}',
+          created: saved.created);
+    });
+  }
 
   Future<DiaryStatus> refresh(String uid, {bool automatic = false}) async {
     if (!enabled) return const DiaryStatus();
@@ -226,19 +357,30 @@ class NotionDiaryService {
           await s.cache.remove(id);
         }
       }
+      // Two clients can edit a page within the same timestamp bucket. Recheck
+      // pages changed around the previous sync even if the timestamp matches.
+      final boundary = (s.lastUpdated ?? DateTime.now())
+          .subtract(const Duration(minutes: 1));
       final queue = catalog.values.where((page) {
         final old = s.entries[page.id];
-        return old == null || old.page.edited != page.edited;
+        return old == null ||
+            old.page.edited != page.edited ||
+            s.writtenPages.contains(page.id) ||
+            (DateTime.tryParse(page.edited)?.isAfter(boundary) ?? false);
       }).toList()
         ..sort((a, b) => a.date.compareTo(b.date));
       _publish(s);
-      while (queue.isNotEmpty) {
+      while (queue.isNotEmpty && !s.rescan) {
         await _guard(s);
         final priority = s.priority;
         final i = priority == null
             ? -1
             : queue.lastIndexWhere((p) => priority.includes(p.date, p.shared));
-        final page = i < 0 ? queue.removeLast() : queue.removeAt(i);
+        final written = s.writtenPages.isEmpty
+            ? -1
+            : queue.lastIndexWhere((p) => s.writtenPages.contains(p.id));
+        final index = written >= 0 ? written : i;
+        final page = index < 0 ? queue.removeLast() : queue.removeAt(index);
         String? text;
         try {
           text = await reader.read(page);
@@ -247,6 +389,7 @@ class NotionDiaryService {
           s.error = 'large';
         }
         await _guard(s);
+        if (s.rescan) break;
         if (text == null || text.trim().isEmpty) {
           if (s.entries.remove(page.id) != null) _invalidate(s.uid);
           await s.cache.remove(page.id);
@@ -256,18 +399,21 @@ class NotionDiaryService {
           await _lock.synchronized(() async {
             await _guard(s);
             await s.cache.put(entry);
-            if (_active(s)) s.entries[page.id] = entry;
+            if (_active(s) && !s.rescan) {
+              s.entries[page.id] = entry;
+              s.writtenPages.remove(page.id);
+            }
           });
         }
         _publish(s);
       }
       await _guard(s);
-      if (s.skipped == 0) {
+      if (!s.rescan && s.skipped == 0) {
         await s.cache.markUpdated();
         s.lastUpdated = DateTime.now();
       }
     } catch (error) {
-      if (!_active(s)) return;
+      if (!_active(s) || s.rescan) return;
       s.error = error is DiaryReadException ? error.code : 'storage';
       if (const {'auth', 'permission', 'missing'}.contains(s.error)) {
         _invalidate(s.uid);
@@ -284,13 +430,20 @@ class NotionDiaryService {
       reader.close();
       s.reader = null;
       s.refresh = null;
-      _publish(s);
+      if (_active(s) && s.rescan) {
+        s.rescan = false;
+        _start(s, force: true);
+      } else {
+        _publish(s);
+      }
     }
   }
 
   @visibleForTesting
   Future<void> waitForRefresh() async {
-    await _session?.refresh;
+    while (_session?.refresh != null) {
+      await _session?.refresh;
+    }
   }
 
   Future<String?> recall(String userId, String question,

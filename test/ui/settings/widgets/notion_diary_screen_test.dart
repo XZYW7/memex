@@ -97,6 +97,26 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('the editor is accessible while a connected diary is refreshing',
+      (tester) async {
+    int visits = 0;
+    router.status = const DiaryStatus(personal: _own, busy: true);
+    await tester.pumpWidget(MaterialApp(
+      home: NotionDiaryScreen(
+          viewModel: vm,
+          onWrite: (_) async {
+            visits++;
+          }),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text(UserStorage.l10n.diaryWriteTitle), findsOneWidget);
+    await tester.tap(_find('write'));
+    await tester.pump();
+    expect(visits, 1);
+    expect(router.refreshes, 0);
+  });
+
   testWidgets('connects a shared parent on a narrow screen and shows progress',
       (tester) async {
     tester.view.physicalSize = const Size(320, 620);

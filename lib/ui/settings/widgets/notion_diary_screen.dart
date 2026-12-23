@@ -7,9 +7,10 @@ import 'package:memex/utils/user_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class NotionDiaryScreen extends StatefulWidget {
-  const NotionDiaryScreen({super.key, required this.viewModel});
+  const NotionDiaryScreen({super.key, required this.viewModel, this.onWrite});
 
   final NotionDiaryViewModel viewModel;
+  final Future<void> Function(BuildContext context)? onWrite;
 
   @override
   State<NotionDiaryScreen> createState() => _NotionDiaryScreenState();
@@ -166,6 +167,15 @@ class _NotionDiaryScreenState extends State<NotionDiaryScreen> {
         ),
         const SizedBox(height: 18),
         Text(l.diaryWhen),
+        if (widget.onWrite != null) ...[
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            key: const Key('diary-write'),
+            icon: const Icon(Icons.edit_note_outlined),
+            label: Text(l.diaryWriteTitle),
+            onPressed: _vm.pending ? null : () => widget.onWrite!(context),
+          ),
+        ],
         const SizedBox(height: 22),
         Text(l.diarySources, style: theme.textTheme.titleMedium),
         if (status.personal.isNotEmpty)

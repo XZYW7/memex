@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:memex/domain/models/diary_draft.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -52,6 +53,36 @@ class DiaryVault {
       }));
 
   Future<void> delete(String uid) => _storage.delete(key: _name(uid));
+
+  // A draft belongs to the local account, independently of a particular
+  // connection. Token rotation and clearing downloaded pages must not erase it.
+  String _draftKey(String uid) => 'memex.diary.draft.v1.${_hash(uid)}';
+
+  Future<DiaryDraft?> readDraft(String uid) async {
+    final raw = await _storage.read(key: _draftKey(uid));
+    if (raw == null) return null;
+    final data = jsonDecode(raw) as Map;
+    return DiaryDraft(
+      text: data['text'] as String,
+      shared: data['shared'] as bool,
+      date: data['date'] as String,
+      uncertain: data['uncertain'] as bool,
+    );
+  }
+
+  Future<void> saveDraft(String uid, DiaryDraft? draft) {
+    final key = _draftKey(uid);
+    if (draft == null) return _storage.delete(key: key);
+    return _storage.write(
+      key: key,
+      value: jsonEncode({
+        'date': draft.date,
+        'shared': draft.shared,
+        'text': draft.text,
+        'uncertain': draft.uncertain,
+      }),
+    );
+  }
 }
 
 /// One authenticated file per page so an interrupted first refresh can resume.

@@ -1,4 +1,5 @@
 import 'package:memex/domain/models/library_document.dart';
+import 'package:memex/domain/models/diary_draft.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/notion_reader.dart';
 import 'package:memex/data/services/peer_sync/peer_sync_service.dart';
@@ -118,6 +119,16 @@ class MemexRouter {
 
   Future<Result<void>> disconnectNotionDiary() =>
       runResultVoid(() async => _diary.disconnect(await _diaryUser()));
+
+  Future<Result<DiaryEditorState>> loadDiaryEditor() =>
+      runResult(() async => _diary.loadEditor(await _diaryUser()));
+
+  Future<Result<void>> saveDiaryDraft(String session, DiaryDraft? draft) =>
+      runResultVoid(() async =>
+          _diary.saveDraft(await _diaryUser(), session, draft));
+
+  Future<Result<DiaryReceipt>> writeDiary(String session, DiaryDraft draft) =>
+      runResult(() async => _diary.write(await _diaryUser(), session, draft));
 
   Future<Result<PeerSyncState?>> loadPeerSync() => runResult(() async {
     final userId = await UserStorage.getUserId();
@@ -600,7 +611,9 @@ class MemexRouter {
         throw StateError('Active workspace changed before deletion');
       }
       await _abandonCardCacheRebuild();
-      if (_diary.enabled) await _diary.disconnect(confirmedUserId);
+      if (_diary.enabled) {
+        await _diary.disconnect(confirmedUserId, deleteDraft: true);
+      }
       TableChangeNotifier.instance.dispose();
       await AppDatabase.closeCurrent();
       await deleteLocalAccountFiles(storage, confirmedUserId);

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:memex/l10n/notion_diary_labels.dart';
+import 'package:memex/ui/diary/widgets/diary_editor_screen.dart';
 import 'package:memex/ui/settings/view_models/notion_diary_viewmodel.dart';
 import 'package:memex/ui/settings/widgets/notion_diary_screen.dart';
 import 'package:memex/ui/settings/widgets/peer_sync_screen.dart';
@@ -423,7 +424,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     await Navigator.push<void>(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => NotionDiaryScreen(viewModel: vm),
+                        builder: (_) => NotionDiaryScreen(
+                          viewModel: vm,
+                          onWrite: (context) =>
+                              openDiaryEditor(context, router: MemexRouter()),
+                        ),
                       ),
                     );
                   } finally {
