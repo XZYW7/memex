@@ -6,7 +6,8 @@ class DetailPageLayout extends StatelessWidget {
   final String title;
   final String icon;
   final String? type;
-  final Widget child;
+  final Widget? child;
+  final List<Widget>? slivers;
   final String subTitle;
   final List<Widget>? actions;
 
@@ -15,10 +16,11 @@ class DetailPageLayout extends StatelessWidget {
     required this.title,
     required this.icon,
     this.type,
-    required this.child,
+    this.child,
+    this.slivers,
     this.subTitle = '',
     this.actions,
-  });
+  }) : assert((child == null) != (slivers == null));
 
   @override
   Widget build(BuildContext context) {
@@ -36,11 +38,11 @@ class DetailPageLayout extends StatelessWidget {
               ),
 
               // Content
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 120),
-                  child: child,
-                ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 120),
+                sliver: slivers == null
+                    ? SliverToBoxAdapter(child: child)
+                    : SliverMainAxisGroup(slivers: slivers!),
               ),
             ],
           ),

@@ -1,19 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/data/repositories/memex_router.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/memory/view_models/memory_viewmodel.dart';
 import 'package:memex/ui/memory/widgets/memory_screen.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeMemoryViewModel extends MemoryViewModel {
-  _FakeMemoryViewModel() : super(router: MemexRouter());
+  _FakeMemoryViewModel({this.archived = ''}) : super(router: MemexRouter());
+
+  final String archived;
 
   @override
   Future<void> loadMemory() async {
     isLoading = false;
     memoryData = {
-      'archived_memory': '',
+      'archived_memory': archived,
       'recent_buffer': <Map<String, dynamic>>[],
     };
     notifyListeners();
@@ -32,6 +35,7 @@ void main() {
     tester,
   ) async {
     final vm = _FakeMemoryViewModel();
+    addTearDown(vm.dispose);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -44,5 +48,35 @@ void main() {
     expect(find.text(UserStorage.l10n.longTermProfile), findsOneWidget);
     expect(find.text(UserStorage.l10n.recentBuffer), findsOneWidget);
     expect(find.text(UserStorage.l10n.memoryNoLongTermYet), findsOneWidget);
+  });
+
+  testWidgets('long-term profile scrolls independently of the memory tabs',
+      (tester) async {
+    final vm = _FakeMemoryViewModel(
+      archived: '# Profile\n\n${'Profile paragraph. ' * 160}\n\nEnd of profile',
+    );
+    addTearDown(vm.dispose);
+    await tester.pumpWidget(MaterialApp(home: MemoryScreen(viewModel: vm)));
+    await tester.pumpAndSettle();
+
+    final content = find.byType(MarkdownSliver);
+    final view = find.ancestor(
+      of: content,
+      matching: find.byType(CustomScrollView),
+    );
+    expect(tester.widget<CustomScrollView>(view).shrinkWrap, isFalse);
+    expect(tester.widget<MarkdownSliver>(content).styleSheet?.h1?.fontSize, 24);
+    expect(find.text('Profile', findRichText: true), findsOneWidget);
+
+    final position = Scrollable.of(tester.element(content)).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('End of profile', findRichText: true).hitTestable(),
+        findsOneWidget);
+
+    await tester.tap(find.text(UserStorage.l10n.recentBuffer));
+    await tester.pumpAndSettle();
+    expect(find.text(UserStorage.l10n.memoryNoRecentBuffer), findsOneWidget);
   });
 }

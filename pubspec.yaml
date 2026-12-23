@@ -66,6 +66,7 @@ dependencies:
   yaml: ^3.1.2
   audioplayers: ^6.5.1
   flutter_markdown: ^0.7.7+1
+  markdown: ^7.3.0
   local_auth: ^2.3.0
   health: ^13.2.1
   pedometer: ^4.0.0

@@ -95,6 +95,44 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('a long Markdown reply opens formatted with live citations',
+      (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    const url = 'https://www.notion.so/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    final calls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final events = await _openChat(tester);
+    final content = '[Date link]($url)\n\n# First heading\n\n'
+        '${'**one** paragraph\n\n' * 700}Last paragraph';
+    events.add(ChatResponseChunkEvent('turn', content, isDone: true));
+    await _renderBatch(tester);
+    await tester.pumpAndSettle();
+    final open = find.byKey(const ValueKey('chat_read_full_text'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    final link = find.text('Date link', findRichText: true);
+    for (var i = 0; i < 120 && link.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(link, findsOneWidget);
+    expect(find.text('First heading', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Last paragraph', findRichText: true),
+        findsNothing);
+    await tester.tapAt(tester.getTopLeft(link) + const Offset(8, 8));
+    await tester.pump();
+    expect(calls, [url]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'very long replies bound live layout and lazily show the original',
       (tester) async {

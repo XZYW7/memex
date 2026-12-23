@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:memex/ui/core/cards/ui/glass_card.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 
 class SnippetCard extends StatelessWidget {
   final Map<String, dynamic> data;
@@ -23,7 +24,7 @@ class SnippetCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            MarkdownBody(
+            AdaptiveMarkdownBody(
               data: text,
               softLineBreak: true,
               styleSheet: MarkdownStyleSheet(

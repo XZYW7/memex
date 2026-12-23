@@ -4273,6 +4273,8 @@ class _AgentChatDialogState extends State<AgentChatDialog>
         text: item.text,
         style: bodyStyle,
         streaming: item.isStreaming,
+        markdown: true,
+        onTapLink: (_, href, __) => unawaited(_openDiaryCitation(href)),
       );
     }
     // Parsing every growing Markdown prefix blocks rendering during long replies.
@@ -4350,6 +4352,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
               text: item.text,
               style: thoughtStyle,
               streaming: isStreaming,
+              markdown: true,
             )
           else if (isStreaming)
             Text(item.text, style: thoughtStyle)

@@ -9,6 +9,7 @@ import 'package:memex/domain/models/character_emoji.dart';
 import 'package:memex/domain/models/persona_chat.dart';
 import 'package:memex/ui/character/view_models/persona_chat_viewmodel.dart';
 import 'package:memex/ui/core/widgets/character_avatar.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/core/widgets/local_image.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:intl/intl.dart';
@@ -54,6 +55,14 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
   bool get _isLoadingMore => _viewModel.isLoadingMore;
 
   // Cached MarkdownStyleSheet — avoid recreating on every build
+  static final _userMessageStyle = MarkdownStyleSheet(
+    p: const TextStyle(
+      fontSize: 15,
+      height: 1.55,
+      color: Color(0xFF2D2923),
+    ),
+  );
+
   static final _cachedMarkdownStyle = MarkdownStyleSheet(
     p: const TextStyle(
       fontSize: 15,
@@ -667,13 +676,11 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
                     ),
                   ],
                 ),
-                child: Text(
-                  text,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    height: 1.55,
-                    color: Color(0xFF2D2923),
-                  ),
+                child: AdaptiveMarkdownBody(
+                  data: text,
+                  plainText: true,
+                  useReaderTheme: true,
+                  styleSheet: _userMessageStyle,
                 ),
               ),
             ),
@@ -722,8 +729,9 @@ class _PersonaChatScreenState extends State<PersonaChatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Flexible(
-                      child: MarkdownBody(
+                      child: AdaptiveMarkdownBody(
                         data: text,
+                        useReaderTheme: true,
                         softLineBreak: true,
                         styleSheet: _cachedMarkdownStyle,
                       ),

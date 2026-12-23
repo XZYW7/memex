@@ -1,10 +1,77 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/domain/models/character_emoji.dart';
+import 'package:memex/domain/models/character_message.dart';
+import 'package:memex/domain/models/persona_chat.dart';
+import 'package:memex/ui/character/view_models/persona_chat_viewmodel.dart';
 import 'package:memex/ui/character/widgets/persona_chat_screen.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
+import 'package:memex/utils/user_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _OfflineRouter extends Fake implements MemexRouter {}
+
+class _PreviewThread extends PersonaChatViewModel {
+  _PreviewThread(String text, bool fromCharacter)
+      : super(router: _OfflineRouter(), initialCharacterId: 'test') {
+    isLoading = false;
+    hasMoreHistory = false;
+    messages = [
+      PersonaChatMessageModel(
+        id: 1,
+        characterId: 'test',
+        isFromCharacter: fromCharacter,
+        content: text,
+        isRead: true,
+        timestamp: DateTime.now(),
+        messageType: PersonaChatMessageTypes.text,
+        origin: 'test',
+      ),
+    ];
+  }
+
+  @override
+  Future<void> init() async {}
+}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('long chat messages', () {
+    setUpAll(() async {
+      SharedPreferences.setMockInitialValues({'language': 'en'});
+      await UserStorage.initL10n();
+      await initializeDateFormatting('en');
+    });
+    for (final fromCharacter in [true, false]) {
+      final sender = fromCharacter ? 'character' : 'user';
+      testWidgets('$sender bubble opens complete text using the reader theme',
+          (tester) async {
+        final source = '## Heading\n\n${'**entry**\n\n' * 800}Final paragraph';
+        await tester.pumpWidget(MaterialApp(
+          home: PersonaChatScreen(
+              viewModel: _PreviewThread(source, fromCharacter)),
+        ));
+        expect(find.textContaining('Final paragraph', findRichText: true),
+            findsNothing);
+        final button = find.byKey(const ValueKey('markdown_open_full'));
+        await tester.ensureVisible(button);
+        await tester.pump();
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final page =
+            tester.widget<MarkdownReaderPage>(find.byType(MarkdownReaderPage));
+        expect(page.data, source);
+        expect(page.styleSheet, isNull);
+        expect(page.initialSource, !fromCharacter);
+      });
+    }
+  });
+
   test('loading older chat does not request an automatic bottom scroll', () {
     expect(
       shouldAutoScrollPersonaChat(

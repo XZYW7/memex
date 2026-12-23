@@ -20,6 +20,7 @@ import 'package:memex/utils/time_context.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:memex/ui/timeline/widgets/timeline/asset_header_gallery.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/core/widgets/local_image.dart';
 
 import 'package:memex/ui/chat/widgets/open_super_agent_dialog.dart';
@@ -696,7 +697,7 @@ class _TimelineCardDetailScreenState extends State<TimelineCardDetailScreen> {
           ],
 
           // 6. Comments — insight as first comment, then other comments
-          //    (mirrors _buildCommentsList logic)
+          //    (mirrors TimelineCardDetailComments)
           _buildShareCommentsList(detail),
         ],
       ),
@@ -794,7 +795,7 @@ class _TimelineCardDetailScreenState extends State<TimelineCardDetailScreen> {
   Widget _buildShareCommentsList(CardDetailModel detail) {
     final List<Widget> commentWidgets = [];
 
-    // Insight as first comment (same as _buildCommentsList)
+    // Insight as first comment (same as TimelineCardDetailComments)
     if (_showInsightText && detail.insight.character != null) {
       commentWidgets.add(
         _buildShareSingleComment(
@@ -1222,14 +1223,34 @@ class _TimelineCardDetailScreenState extends State<TimelineCardDetailScreen> {
                                     const SizedBox(height: 24),
                                   ],
                                   const SizedBox(height: 16),
-
-                                  // Display Comments
-                                  _buildCommentsList(detail),
-
-                                  const SizedBox(
-                                    height: 100,
-                                  ), // Bottom padding for fixed bar
                                 ],
+                              ),
+                            ),
+                          ),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                            sliver: TimelineCardDetailComments(
+                              detail: detail,
+                              showInsightText: _showInsightText,
+                              userName: _userName,
+                              userAvatar: _userAvatar,
+                              onReply: (id, name) {
+                                setState(() {
+                                  _replyToCommentId = id;
+                                  _replyToCommentName = name;
+                                });
+                                _showInputModal(detail.id);
+                              },
+                              onCharacterTap: (id) => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => PersonaChatScreen(
+                                    viewModel: PersonaChatViewModel(
+                                      router: _memexRouter,
+                                      initialCharacterId: id,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1405,248 +1426,6 @@ class _TimelineCardDetailScreenState extends State<TimelineCardDetailScreen> {
       // No assets — skip the large header, content area handles everything
       return const SizedBox.shrink();
     }
-  }
-
-  Widget _buildCommentsList(CardDetailModel detail) {
-    final List<Widget> commentWidgets = [];
-
-    // Add Insight as the first "Pinned" comment/description (if enabled)
-    if (_showInsightText && detail.insight.character != null) {
-      commentWidgets.add(
-        _buildSingleComment(
-          characterId: detail.insight.characterId,
-          avatar: detail.insight.character!.avatar,
-          name: detail.insight.character!.name,
-          content: detail.insight.text,
-          isAuthor: true,
-          time: DateFormat('MM-dd').format(detail.timestamp),
-        ),
-      );
-    }
-
-    // Build a lookup map for comment names (for reply chain display)
-    final commentNameMap = <String, String>{};
-    // Add insight character as a possible reply target
-    if (detail.insight.character != null) {
-      commentNameMap['insight'] = detail.insight.character!.name;
-    }
-    final displayUserName =
-        _userName.isNotEmpty ? _userName : UserStorage.l10n.commentAuthorUser;
-    for (var comment in detail.insight.comments) {
-      final isUser = !comment.isAi;
-      final name = isUser
-          ? displayUserName
-          : (comment.character?.name ?? UserStorage.l10n.commentAuthorAi);
-      commentNameMap[comment.id] = name;
-    }
-
-    // Add other comments
-    for (var comment in detail.insight.comments) {
-      final isUser = !comment.isAi;
-      final displayUserName =
-          _userName.isNotEmpty ? _userName : UserStorage.l10n.commentAuthorUser;
-      final commentName = isUser
-          ? displayUserName
-          : (comment.character?.name ?? UserStorage.l10n.commentAuthorAi);
-      commentWidgets.add(
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: () {
-              // Tap a comment to reply to it
-              setState(() {
-                _replyToCommentId = comment.id;
-                _replyToCommentName = commentName;
-              });
-              _showInputModal(detail.id);
-            },
-            borderRadius: BorderRadius.circular(8),
-            splashColor: AppColors.primary.withValues(alpha: 0.06),
-            highlightColor: AppColors.primary.withValues(alpha: 0.03),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-              child: _buildSingleComment(
-                characterId: isUser ? 'user' : comment.character?.id,
-                avatar: isUser ? _userAvatar : comment.character?.avatar,
-                name: commentName,
-                content: comment.content,
-                time: DateFormat('MM-dd').format(
-                  DateTime.fromMillisecondsSinceEpoch(comment.timestamp * 1000),
-                ),
-                isAi: comment.isAi,
-                replyToName: comment.replyToName,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: commentWidgets
-          .map(
-            (w) =>
-                Padding(padding: const EdgeInsets.only(bottom: 24), child: w),
-          )
-          .toList(),
-    );
-  }
-
-  Widget _buildSingleComment({
-    String? characterId,
-    String? avatar,
-    required String name,
-    required String content,
-    required String time,
-    bool isAuthor = false,
-    bool isAi = false,
-    String? replyToName,
-  }) {
-    // Determine avatar widget:
-    // - characterId "0" or null = Memex system → use logo
-    // - characterId "user" = user comment → use DiceBear with user avatar
-    // - Other characters → use CharacterAvatar (supports image files)
-    Widget avatarWidget;
-    final isMemexSystem = (characterId == null || characterId == '0') && !isAi;
-    final isUserComment = characterId == 'user';
-
-    if (isUserComment) {
-      avatarWidget = CharacterAvatar(
-        avatar: avatar,
-        name: name,
-        size: 36,
-        backgroundColor: const Color(0xFFEEF2FF),
-      );
-    } else if (isMemexSystem || (characterId == null || characterId == '0')) {
-      // Memex logo
-      avatarWidget = CircleAvatar(
-        radius: 18,
-        backgroundColor: Colors.white,
-        child: ClipOval(
-          child: Image.asset(
-            'assets/icon.png',
-            width: 36,
-            height: 36,
-            fit: BoxFit.cover,
-          ),
-        ),
-      );
-    } else {
-      // Character avatar — supports both image files and DiceBear seeds
-      avatarWidget = CharacterAvatar(
-        avatar: avatar,
-        name: name,
-        size: 36,
-        backgroundColor: const Color(0xFFEEF2FF),
-      );
-    }
-
-    // Wrap avatar with tap-to-chat for AI characters
-    final bool isCharacterAvatar = !isUserComment &&
-        !isMemexSystem &&
-        characterId != null &&
-        characterId != '0';
-    final tappableAvatar = isCharacterAvatar
-        ? GestureDetector(
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => PersonaChatScreen(
-                    viewModel: PersonaChatViewModel(
-                      router: _memexRouter,
-                      initialCharacterId: characterId,
-                    ),
-                  ),
-                ),
-              );
-            },
-            child: avatarWidget,
-          )
-        : avatarWidget;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        tappableAvatar,
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Name row with optional reply chain indicator
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 0,
-                children: [
-                  Text(name, style: AppTextStyles.commentName),
-                  if (replyToName != null) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Icon(
-                        Icons.subdirectory_arrow_right_rounded,
-                        size: 14,
-                        color: AppColors.textTertiary,
-                      ),
-                    ),
-                    Text(
-                      replyToName,
-                      style: AppTextStyles.commentName.copyWith(
-                        color: AppColors.primary,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 4),
-              if (isAuthor || isAi)
-                MarkdownBody(
-                  data: content,
-                  softLineBreak: true,
-                  styleSheet: MarkdownStyleSheet(
-                    p: AppTextStyles.commentContent,
-                    strong: AppTextStyles.commentContent.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                    em: const TextStyle(fontStyle: FontStyle.italic),
-                    listBullet: const TextStyle(color: AppColors.primary),
-                    code: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textSecondary,
-                      backgroundColor: AppColors.background,
-                      fontFamily: 'monospace',
-                    ),
-                    codeblockDecoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                )
-              else
-                Text(content, style: AppTextStyles.commentContent),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Text(time, style: AppTextStyles.commentDate),
-                  if (!isAuthor) ...[
-                    const SizedBox(width: 12),
-                    Text(
-                      UserStorage.l10n.reply,
-                      style: AppTextStyles.commentDate.copyWith(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
   }
 
   Widget _buildBottomBar(CardDetailModel detail) {
@@ -1934,12 +1713,13 @@ class _TimelineCardDetailScreenState extends State<TimelineCardDetailScreen> {
                         height: 1.6,
                       );
                       final tp = TextPainter(
-                        text: TextSpan(text: 'A', style: style),
+                        text: const TextSpan(text: 'A', style: style),
                         textDirection: ui.TextDirection.ltr,
                       )..layout();
                       final maxLines = (constraints.maxHeight / tp.height)
                           .floor()
                           .clamp(1, 999);
+                      tp.dispose();
                       return Center(
                         child: Text(
                           card.rawContent,
@@ -2092,6 +1872,233 @@ class _TimelineCardDetailScreenState extends State<TimelineCardDetailScreen> {
   }
 }
 
+/// Use the detail screen's scroll view to defer offscreen comments, including
+/// Markdown parsing and avatar creation, until they approach the viewport.
+class TimelineCardDetailComments extends StatelessWidget {
+  const TimelineCardDetailComments({
+    super.key,
+    required this.detail,
+    required this.showInsightText,
+    required this.userName,
+    this.userAvatar,
+    required this.onReply,
+    required this.onCharacterTap,
+  });
+
+  final CardDetailModel detail;
+  final bool showInsightText;
+  final String userName;
+  final String? userAvatar;
+  final void Function(String id, String name) onReply;
+  final ValueChanged<String> onCharacterTap;
+
+  static final _commentStyle = MarkdownStyleSheet(
+    p: AppTextStyles.commentContent,
+    strong: AppTextStyles.commentContent.copyWith(
+      fontWeight: FontWeight.w700,
+      color: AppColors.textPrimary,
+    ),
+    em: const TextStyle(fontStyle: FontStyle.italic),
+    listBullet: const TextStyle(color: AppColors.primary),
+    code: const TextStyle(
+      fontSize: 13,
+      color: AppColors.textSecondary,
+      backgroundColor: AppColors.background,
+      fontFamily: 'monospace',
+    ),
+    codeblockDecoration: BoxDecoration(
+      color: AppColors.background,
+      borderRadius: BorderRadius.circular(8),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final insight = detail.insight;
+    final author = showInsightText ? insight.character : null;
+    final offset = author == null ? 0 : 1;
+    final dateFormat = DateFormat('MM-dd');
+    return SliverList.builder(
+      itemCount: insight.comments.length + offset,
+      itemBuilder: (_, index) {
+        const spacing = EdgeInsets.only(bottom: 24);
+        if (author != null && index == 0) {
+          return Padding(
+            padding: spacing,
+            child: _buildSingleComment(
+              characterId: insight.characterId,
+              avatar: author.avatar,
+              name: author.name,
+              content: insight.text,
+              isAuthor: true,
+              time: dateFormat.format(detail.timestamp),
+            ),
+          );
+        }
+        final comment = insight.comments[index - offset];
+        final isUser = !comment.isAi;
+        final commentName = isUser
+            ? (userName.isNotEmpty
+                ? userName
+                : UserStorage.l10n.commentAuthorUser)
+            : (comment.character?.name ?? UserStorage.l10n.commentAuthorAi);
+        return Padding(
+          padding: spacing,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: () => onReply(comment.id, commentName),
+              borderRadius: BorderRadius.circular(8),
+              splashColor: AppColors.primary.withValues(alpha: 0.06),
+              highlightColor: AppColors.primary.withValues(alpha: 0.03),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                child: _buildSingleComment(
+                  characterId: isUser ? 'user' : comment.character?.id,
+                  avatar: isUser ? userAvatar : comment.character?.avatar,
+                  name: commentName,
+                  content: comment.content,
+                  time: dateFormat.format(
+                    DateTime.fromMillisecondsSinceEpoch(
+                        comment.timestamp * 1000),
+                  ),
+                  isAi: comment.isAi,
+                  replyToName: comment.replyToName,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSingleComment({
+    String? characterId,
+    String? avatar,
+    required String name,
+    required String content,
+    required String time,
+    bool isAuthor = false,
+    bool isAi = false,
+    String? replyToName,
+  }) {
+    // Determine avatar widget:
+    // - characterId "0" or null = Memex system → use logo
+    // - characterId "user" = user comment → use DiceBear with user avatar
+    // - Other characters → use CharacterAvatar (supports image files)
+    Widget avatarWidget;
+    final isMemexSystem = (characterId == null || characterId == '0') && !isAi;
+    final isUserComment = characterId == 'user';
+
+    if (isUserComment) {
+      avatarWidget = CharacterAvatar(
+        avatar: avatar,
+        name: name,
+        size: 36,
+        backgroundColor: const Color(0xFFEEF2FF),
+      );
+    } else if (isMemexSystem || (characterId == null || characterId == '0')) {
+      // Memex logo
+      avatarWidget = CircleAvatar(
+        radius: 18,
+        backgroundColor: Colors.white,
+        child: ClipOval(
+          child: Image.asset(
+            'assets/icon.png',
+            width: 36,
+            height: 36,
+            fit: BoxFit.cover,
+          ),
+        ),
+      );
+    } else {
+      // Character avatar — supports both image files and DiceBear seeds
+      avatarWidget = CharacterAvatar(
+        avatar: avatar,
+        name: name,
+        size: 36,
+        backgroundColor: const Color(0xFFEEF2FF),
+      );
+    }
+
+    // Wrap avatar with tap-to-chat for AI characters
+    final bool isCharacterAvatar = !isUserComment &&
+        !isMemexSystem &&
+        characterId != null &&
+        characterId != '0';
+    final tappableAvatar = isCharacterAvatar
+        ? GestureDetector(
+            onTap: () => onCharacterTap(characterId),
+            child: avatarWidget,
+          )
+        : avatarWidget;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        tappableAvatar,
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Name row with optional reply chain indicator
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 0,
+                children: [
+                  Text(name, style: AppTextStyles.commentName),
+                  if (replyToName != null) ...[
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6),
+                      child: Icon(
+                        Icons.subdirectory_arrow_right_rounded,
+                        size: 14,
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
+                    Text(
+                      replyToName,
+                      style: AppTextStyles.commentName.copyWith(
+                        color: AppColors.primary,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              AdaptiveMarkdownBody(
+                data: content,
+                plainText: !isAuthor && !isAi,
+                softLineBreak: true,
+                styleSheet: _commentStyle,
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Text(time, style: AppTextStyles.commentDate),
+                  if (!isAuthor) ...[
+                    const SizedBox(width: 12),
+                    Text(
+                      UserStorage.l10n.reply,
+                      style: AppTextStyles.commentDate.copyWith(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class TimelineCardDetailBodySection extends StatelessWidget {
   const TimelineCardDetailBodySection({
     super.key,
@@ -2108,42 +2115,56 @@ class TimelineCardDetailBodySection extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    return SelectionArea(
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: detail.rawContent,
+    const bodyStyle = TextStyle(
+      fontSize: 16,
+      color: Color(0xFF334155),
+      height: 1.6,
+    );
+    final long = AdaptiveMarkdownBody.needsPreview(detail.rawContent);
+    final inline = Text.rich(
+      TextSpan(
+        children: [
+          if (!long) TextSpan(text: detail.rawContent, style: bodyStyle),
+          if (!long && detail.rawContent.isNotEmpty && detail.tags.isNotEmpty)
+            const TextSpan(text: ' '),
+          ...detail.tags.map((tag) {
+            return TextSpan(
+              text: '#$tag',
               style: const TextStyle(
                 fontSize: 16,
-                color: Color(0xFF334155),
-                height: 1.6,
+                color: Color(0xFF6366F1),
+                fontWeight: FontWeight.w400,
+                height: 1.25,
+                letterSpacing: 0,
               ),
-            ),
-            if (detail.rawContent.isNotEmpty && detail.tags.isNotEmpty)
+              recognizer: onTagTap == null
+                  ? null
+                  : (TapGestureRecognizer()..onTap = () => onTagTap!(tag)),
+            );
+          }).expand(
+            (span) => [
+              span,
               const TextSpan(text: ' '),
-            ...detail.tags.map((tag) {
-              return TextSpan(
-                text: '#$tag',
-                style: const TextStyle(
-                  fontSize: 16,
-                  color: Color(0xFF6366F1),
-                  fontWeight: FontWeight.w400,
-                  height: 1.25,
-                  letterSpacing: 0,
-                ),
-                recognizer: onTagTap == null
-                    ? null
-                    : (TapGestureRecognizer()..onTap = () => onTagTap!(tag)),
-              );
-            }).expand(
-              (span) => [
-                span,
-                const TextSpan(text: ' '),
-              ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (!long) return SelectionArea(child: inline);
+
+    // The record is the user's original source, including Markdown markers.
+    // Keep metadata clickable outside the preview and out of the full text.
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AdaptiveMarkdownBody(
+            data: detail.rawContent,
+            plainText: true,
+            styleSheet: MarkdownStyleSheet(p: bodyStyle),
+          ),
+          if (detail.tags.isNotEmpty) inline,
+        ],
       ),
     );
   }

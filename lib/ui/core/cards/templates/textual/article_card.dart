@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:memex/ui/core/cards/ui/glass_card.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/core/widgets/local_image.dart';
 
 class ArticleCard extends StatelessWidget {
@@ -52,9 +53,7 @@ class ArticleCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
 
-                // 3. Body - Long-form text style
-                // 3. Body - Markdown content
-                MarkdownBody(
+                AdaptiveMarkdownBody(
                   data: body,
                   styleSheet: MarkdownStyleSheet(
                     p: const TextStyle(

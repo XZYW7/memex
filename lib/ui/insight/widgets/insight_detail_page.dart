@@ -12,6 +12,7 @@ import 'package:memex/ui/chat/widgets/reference_asset_formatter.dart';
 import 'package:memex/ui/timeline/widgets/timeline_card_detail_screen.dart';
 import 'package:memex/utils/toast_helper.dart';
 import 'package:memex/ui/core/widgets/detail_page_layout.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:memex/utils/share_service.dart';
 import 'package:memex/ui/core/widgets/agent_logo_loading.dart';
@@ -95,7 +96,7 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
   }
 
   Widget _buildInsightMarkdown(String content, TextStyle style) {
-    return MarkdownBody(
+    return MarkdownSliver(
       data: content,
       softLineBreak: true,
       styleSheet: MarkdownStyleSheet(
@@ -115,6 +116,48 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
         codeblockDecoration: BoxDecoration(
           color: const Color(0xFFF7F8FA),
           borderRadius: BorderRadius.circular(8),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInsightComment() {
+    return SliverPadding(
+      padding: const EdgeInsets.only(top: 16),
+      sliver: DecoratedSliver(
+        decoration: BoxDecoration(
+          color: const Color(0xFFF7F8FA),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        sliver: SliverPadding(
+          padding: const EdgeInsets.all(16),
+          sliver: SliverCrossAxisGroup(
+            slivers: [
+              const SliverConstrainedCrossAxis(
+                maxExtent: 26,
+                sliver: SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 1, right: 10),
+                    child: Icon(
+                      Icons.auto_awesome,
+                      size: 16,
+                      color: Color(0xFF5B6CFF),
+                    ),
+                  ),
+                ),
+              ),
+              _buildInsightMarkdown(
+                _content,
+                GoogleFonts.inter(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  color: const Color(0xFF4A5565),
+                  height: 1.6,
+                  letterSpacing: 0,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -358,7 +401,7 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Scaffold(
+      return const Scaffold(
         backgroundColor: Colors.white,
         body: Center(child: AgentLogoLoading()),
       );
@@ -397,8 +440,11 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
       );
     }
 
-    final metadata = _metadata!;
-
+    final detail = _insightDetail!;
+    final metadata = detail.insight;
+    final hasNativeCard = detail.widgetType == 'native' &&
+        detail.widgetTemplate != null &&
+        detail.widgetData != null;
     return DetailPageLayout(
       title: metadata.title,
       icon: metadata.icon,
@@ -429,84 +475,45 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
           ),
         ),
       ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Content text
-          if (_insightDetail?.widgetType == 'native' &&
-              _insightDetail?.widgetTemplate != null &&
-              _insightDetail?.widgetData != null) ...[
-            NativeWidgetFactory.buildDetail(
-                  _insightDetail!.widgetTemplate!,
-                  _insightDetail!.widgetData!,
-                ) ??
-                const SizedBox.shrink(),
-
-            // Insight comment below card
-            if (_content.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF7F8FA),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 1),
-                      child: Icon(
-                        Icons.auto_awesome,
-                        size: 16,
-                        color: Color(0xFF5B6CFF),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _buildInsightMarkdown(
-                        _content,
-                        GoogleFonts.inter(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w400,
-                          color: const Color(0xFF4A5565),
-                          height: 1.6,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ),
-                  ],
+      slivers: [
+        if (hasNativeCard) ...[
+          SliverToBoxAdapter(
+            child: NativeWidgetFactory.buildDetail(
+              detail.widgetTemplate!,
+              detail.widgetData!,
+            ),
+          ),
+          if (_content.isNotEmpty) _buildInsightComment(),
+        ] else if (_content.isNotEmpty)
+          _buildInsightMarkdown(
+            _content,
+            const TextStyle(
+              fontSize: 17,
+              color: Color(0xFF334155),
+              height: 1.7,
+              letterSpacing: 0,
+            ),
+          ),
+        if (hasNativeCard || _content.isNotEmpty)
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        if (_relatedCards.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                UserStorage.l10n.relatedRecordsCount(_relatedCards.length),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0A0A0A),
                 ),
               ),
-            ],
-
-            const SizedBox(height: 32),
-          ] else if (_content.isNotEmpty) ...[
-            _buildInsightMarkdown(
-              _content,
-              const TextStyle(
-                fontSize: 17,
-                color: Color(0xFF334155), // Slate-700
-                height: 1.7,
-                letterSpacing: 0,
-              ),
             ),
-            const SizedBox(height: 32),
-          ],
-
-          // Related cards section
-          if (_relatedCards.isNotEmpty) ...[
-            Text(
-              UserStorage.l10n.relatedRecordsCount(_relatedCards.length),
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF0A0A0A),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ..._relatedCards.map((card) {
+          ),
+          SliverList.builder(
+            itemCount: _relatedCards.length,
+            itemBuilder: (context, index) {
+              final card = _relatedCards[index];
               void onTap() {
                 Navigator.push(
                   context,
@@ -522,23 +529,24 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
                 card: card,
                 onTap: onTap,
               );
-            }),
-          ] else ...[
-            Center(
+            },
+          ),
+        ] else
+          SliverToBoxAdapter(
+            child: Center(
               child: Padding(
                 padding: const EdgeInsets.all(32.0),
                 child: Text(
                   UserStorage.l10n.noRelatedRecords,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 14,
                     color: Color(0xFF99A1AF),
                   ),
                 ),
               ),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

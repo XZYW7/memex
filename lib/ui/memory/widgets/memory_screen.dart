@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
 import 'package:memex/ui/core/themes/app_colors.dart';
+import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/memory/view_models/memory_viewmodel.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:memex/ui/core/widgets/agent_logo_loading.dart';
@@ -63,7 +64,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
 
   Widget _buildBody(MemoryViewModel vm) {
     if (vm.isLoading) {
-      return Center(child: AgentLogoLoading());
+      return const Center(child: AgentLogoLoading());
     }
 
     if (vm.error != null) {
@@ -119,28 +120,32 @@ class _MemoryScreenState extends State<MemoryScreen> {
       );
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: MarkdownBody(
-        data: content,
-        styleSheet: MarkdownStyleSheet(
-          h1: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary),
-          h2: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary),
-          h3: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF334155)),
-          p: const TextStyle(
-              fontSize: 15, color: AppColors.textSecondary, height: 1.5),
-          listBullet: const TextStyle(color: AppColors.primary),
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.all(16),
+          sliver: MarkdownSliver(
+            data: content,
+            styleSheet: MarkdownStyleSheet(
+              h1: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary),
+              h2: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary),
+              h3: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF334155)),
+              p: const TextStyle(
+                  fontSize: 15, color: AppColors.textSecondary, height: 1.5),
+              listBullet: const TextStyle(color: AppColors.primary),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -182,7 +187,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        item['subject'] ?? UserStorage.l10n.memoryGeneralSubject,
+                        item['subject'] ??
+                            UserStorage.l10n.memoryGeneralSubject,
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.primary,
