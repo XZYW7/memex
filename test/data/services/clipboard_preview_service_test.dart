@@ -58,6 +58,13 @@ void main() {
   });
 
   group('ClipboardPreviewService', () {
+    test('does not surface Notion credentials in the home preview', () async {
+      for (final prefix in ['ntn_', 'secret_']) {
+        clipboardText = 'Bearer $prefix${"x" * 32}';
+        expect(await service.fetchUnhandledText(), isNull);
+      }
+    });
+
     test(
       'returns text clipboard candidate when it has not been handled',
       () async {

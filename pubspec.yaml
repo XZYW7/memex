@@ -31,6 +31,7 @@ dependencies:
   web_socket_channel: ^3.0.1
 
   # Local Storage
+  flutter_secure_storage: ^10.3.4
   shared_preferences: ^2.2.2
   path_provider: ^2.1.1
   package_info_plus: ^9.0.0

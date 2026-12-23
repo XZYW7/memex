@@ -17,6 +17,27 @@ class _AppDirs extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => '$root/support';
 }
 
+// On Windows without Developer Mode a directory junction exercises the
+// same link boundary without requiring symlink privileges.
+Future<void> _linkDirectory(Link link, String target) async {
+  try {
+    await link.create(target);
+  } on FileSystemException catch (error) {
+    if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+    final result = await Process.run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'New-Item -ItemType Junction -Path $env:MEMEX_LINK -Target $env:MEMEX_TARGET -ErrorAction Stop',
+    ], environment: {
+      'MEMEX_LINK': link.path,
+      'MEMEX_TARGET': target
+    });
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+    expect(await FileSystemEntity.isLink(link.path), isTrue);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
@@ -54,7 +75,8 @@ void main() {
       await file.create(recursive: true);
       await file.writeAsString(file.path);
     }
-    await Link('${own.parent.path}/external').create(other.parent.path);
+    await _linkDirectory(
+        Link('${own.parent.path}/external'), other.parent.path);
     await deleteLocalAccountFiles(FileSystemService.instance, user);
     await deleteLocalAccountFiles(FileSystemService.instance, user);
     for (final file in removed) {
@@ -71,8 +93,8 @@ void main() {
     final external = File('${root.path}/elsewhere/_reader/record.md');
     await external.create(recursive: true);
     await external.writeAsString('outside');
-    await Link('${selected.path}/workspace')
-        .create(external.parent.parent.path);
+    await _linkDirectory(
+        Link('${selected.path}/workspace'), external.parent.parent.path);
     await expectLater(
         deleteLocalAccountFiles(FileSystemService.instance, 'reader'),
         throwsA(isA<FileSystemException>()));
@@ -84,7 +106,7 @@ void main() {
     await Link('${selected.path}/workspace').delete();
     await Directory('${selected.path}/workspace').create();
     final accountLink = Link('${selected.path}/workspace/_reader');
-    await accountLink.create(external.parent.path);
+    await _linkDirectory(accountLink, external.parent.path);
     await deleteLocalAccountFiles(FileSystemService.instance, 'reader');
     expect(await accountLink.exists(), isFalse);
     expect(await external.readAsString(), 'outside');

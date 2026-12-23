@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="MemexNotion.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage:MemexNotion.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureStorageConfiguration:MemexNotion.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="MemexNotion.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureKeyStorage:MemexNotion.xml" />
+        <exclude domain="sharedpref" path="FlutterSecureStorageConfiguration:MemexNotion.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="MemexNotion.xml" />
+    <exclude domain="sharedpref" path="FlutterSecureKeyStorage:MemexNotion.xml" />
+    <exclude domain="sharedpref" path="FlutterSecureStorageConfiguration:MemexNotion.xml" />
+</full-backup-content>

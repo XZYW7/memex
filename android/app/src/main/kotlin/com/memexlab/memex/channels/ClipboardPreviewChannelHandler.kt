@@ -119,8 +119,7 @@ class ClipboardPreviewChannelHandler(private val activity: Activity) {
 
             Log.i(
                 TAG,
-                "item[$index] selected as text: len=${trimmedText.length}, " +
-                    "preview=${shortValue(trimmedText)}",
+                "item[$index] selected as text: len=${trimmedText.length}",
             )
             return mapOf(
                 "type" to "text",

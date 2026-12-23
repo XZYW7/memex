@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -41,6 +42,7 @@ import 'package:memex/ui/chat/chat_event_batcher.dart';
 import 'package:memex/ui/chat/chat_submission_coordinator.dart';
 import 'package:memex/ui/chat/view_models/chat_turn_viewmodel.dart';
 import 'package:memex/ui/chat/view_models/photo_attachments_viewmodel.dart';
+import 'package:memex/ui/chat/widgets/long_chat_text.dart';
 import 'package:memex/ui/chat/widgets/selected_photo_attachment.dart';
 
 // --- Display Models ---
@@ -459,6 +461,8 @@ class AgentChatDialog extends StatefulWidget {
   final List<XFile> initialImages;
   final Map<String, String> initialImageOriginalFilenames;
   @visibleForTesting
+  final MemexRouter? routerForTesting;
+  @visibleForTesting
   final List<ChatDisplayItem> initialItems;
   @visibleForTesting
   final bool initialIsLoadingAgent;
@@ -487,6 +491,7 @@ class AgentChatDialog extends StatefulWidget {
     this.initialDraftText,
     this.initialImages = const [],
     this.initialImageOriginalFilenames = const {},
+    this.routerForTesting,
     this.initialItems = const [],
     this.initialIsLoadingAgent = false,
     this.initialTokenUsage,
@@ -510,7 +515,8 @@ class _AgentChatDialogState extends State<AgentChatDialog>
 
   // Services
   MemexRouter? _memexRouter;
-  MemexRouter get _router => _memexRouter ??= MemexRouter();
+  MemexRouter get _router =>
+      _memexRouter ??= widget.routerForTesting ?? MemexRouter();
   final InputDraftService _draftService = InputDraftService.instance;
 
   // State
@@ -1179,11 +1185,12 @@ class _AgentChatDialogState extends State<AgentChatDialog>
     String message, {
     List<XFile> images = const [],
     Map<String, String>? imageOriginalFilenames,
+    bool readOnlyFollowUp = false,
   }) {
     if (message.trim().isEmpty && images.isEmpty) return false;
 
     final requestId = const Uuid().v4();
-    final submittedRunMode = _runMode;
+    final submittedRunMode = readOnlyFollowUp ? AgentRunMode.readOnly : _runMode;
     _turns.prepare(requestId);
     _messageFocusNode.unfocus();
     String finalMessage = message.trim();
@@ -1192,7 +1199,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
         : UserStorage.l10n.attachedImagesMessage(images.length);
     final sentAt = DateTime.now();
     List<Map<String, String>>? refs;
-    if (widget.initialRefs != null && !_contextSent) {
+    if (!readOnlyFollowUp && widget.initialRefs != null && !_contextSent) {
       refs = widget.initialRefs;
       _contextSent = true;
     }
@@ -1206,14 +1213,14 @@ class _AgentChatDialogState extends State<AgentChatDialog>
           timestamp: sentAt,
         ),
       );
-      _messageController.clear();
+      if (!readOnlyFollowUp) _messageController.clear();
       if (images.isNotEmpty) {
         _selectedImages.clear();
         _galleryAttachments?.clear();
         _originalFilenames.clear();
       }
     });
-    _clearDraftAfterAcceptedSend();
+    if (!readOnlyFollowUp) _clearDraftAfterAcceptedSend();
     _scrollToBottom();
 
     final stream = _submissions.submit(
@@ -1272,7 +1279,13 @@ class _AgentChatDialogState extends State<AgentChatDialog>
         setState(() {
           if (!_turns.hasRunning) {
             final primary = _lastPrimaryItem();
-            if (primary is AIMessageItem) primary.isStreaming = false;
+            if (primary is AIMessageItem) {
+              primary.isStreaming = false;
+            } else if (primary is ProcessItem) {
+              primary.isFinished = true;
+              primary.needsAttention = true;
+              primary.isExpanded = false;
+            }
           }
           _items.add(ErrorItem(error.toString()));
           _restoringRun = false;
@@ -2946,7 +2959,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
                     _buildMessageImageGrid(item.imagePaths),
                     const SizedBox(height: 8),
                   ],
-                  SelectableText(
+                  _selectableChatText(
                     item.text,
                     style: const TextStyle(
                       fontSize: 14,
@@ -3153,12 +3166,25 @@ class _AgentChatDialogState extends State<AgentChatDialog>
         ),
       );
     } else if (item is ErrorItem) {
+      final zh = UserStorage.l10n.localeName.startsWith('zh');
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(8.0),
-          child: Text(
-            item.error,
-            style: const TextStyle(color: Colors.red, fontSize: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                item.error,
+                style: const TextStyle(color: Colors.red, fontSize: 12),
+              ),
+              if (_canReviewFollowUp(item))
+                TextButton.icon(
+                  key: const ValueKey('chat_review_follow_up'),
+                  icon: const Icon(Icons.read_more_rounded, size: 18),
+                  label: Text(zh ? '只读接续' : 'Continue read-only'),
+                  onPressed: () => _reviewFollowUp(item),
+                ),
+            ],
           ),
         ),
       );
@@ -3168,6 +3194,62 @@ class _AgentChatDialogState extends State<AgentChatDialog>
       return _buildArtifactItem(item);
     }
     return const SizedBox.shrink();
+  }
+
+  bool _canReviewFollowUp(ErrorItem item) =>
+      !_isStreaming &&
+      !_isLoading &&
+      !DemoService.instance.isActive &&
+      (_currentSessionId?.isNotEmpty ?? false) &&
+      _items.isNotEmpty &&
+      identical(_items.last, item);
+
+  // Start a separate, explicitly reviewed read-only turn. Replaying the failed
+  // request could repeat writes. The main draft, refs and photos stay untouched.
+  Future<void> _reviewFollowUp(ErrorItem item) async {
+    if (!_canReviewFollowUp(item)) return;
+    final session = _currentSessionId;
+    final zh = UserStorage.l10n.localeName.startsWith('zh');
+    var prompt = zh
+        ? '请核对上次中断前的进度，接着回答未完成的部分。不要重复执行操作或修改记录。缺少上下文时请先问我。'
+        : 'Check where the last turn stopped and finish the unanswered part. '
+            'Do not repeat actions or change records. Ask me if context is missing.';
+    final message = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (_, refresh) => AlertDialog(
+          scrollable: true,
+          title: Text(zh ? '只读接续' : 'Continue read-only'),
+          content: TextFormField(
+            key: const ValueKey('chat_follow_up_prompt'),
+            initialValue: prompt,
+            minLines: 3,
+            maxLines: 6,
+            onChanged: (value) => refresh(() => prompt = value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(UserStorage.l10n.cancel),
+            ),
+            FilledButton(
+              key: const ValueKey('chat_send_follow_up'),
+              onPressed: prompt.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, prompt),
+              child: Text(zh ? '只读发送' : 'Send read-only'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted ||
+        message == null ||
+        session != _currentSessionId ||
+        !_canReviewFollowUp(item)) {
+      return;
+    }
+    _sendMessage(message, readOnlyFollowUp: true);
   }
 
   // --- Ask-first approval card ---
@@ -4145,16 +4227,59 @@ class _AgentChatDialogState extends State<AgentChatDialog>
     return '$childName · $countLabel';
   }
 
+  Widget _selectableChatText(String text, {required TextStyle style}) {
+    return text.length > LongChatText.threshold
+        ? LongChatText(text: text, style: style)
+        : SelectableText(text, style: style);
+  }
+
+  Future<void> _openDiaryCitation(String? href) async {
+    if (href == null ||
+        !RegExp(r'^https://www\.notion\.so/[0-9a-f]{32}$').hasMatch(href)) {
+      return;
+    }
+    try {
+      if (await launchUrl(Uri.parse(href), mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (_) {
+      // Some devices lack a URL handler. Let the user copy the source.
+    }
+    if (!mounted) return;
+    final zh = UserStorage.l10n.localeName.startsWith('zh');
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(zh ? '日记原文链接' : 'Diary link'),
+        content: SelectableText(href),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(UserStorage.l10n.ok),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAssistantText(AIMessageItem item) {
     const bodyStyle = TextStyle(
       fontSize: 14,
       color: AppColors.textSecondary,
       height: 1.5,
     );
+    if (item.text.length > LongChatText.threshold) {
+      return LongChatText(
+        text: item.text,
+        style: bodyStyle,
+        streaming: item.isStreaming,
+      );
+    }
     // Parsing every growing Markdown prefix blocks rendering during long replies.
     if (item.isStreaming) return Text(item.text, style: bodyStyle);
     return MarkdownBody(
       data: item.text,
+      onTapLink: (_, href, __) => unawaited(_openDiaryCitation(href)),
       selectable: true,
       softLineBreak: true,
       styleSheet: MarkdownStyleSheet(
@@ -4220,7 +4345,13 @@ class _AgentChatDialogState extends State<AgentChatDialog>
             ],
           ),
           const SizedBox(height: 4),
-          if (isStreaming)
+          if (item.text.length > LongChatText.threshold)
+            LongChatText(
+              text: item.text,
+              style: thoughtStyle,
+              streaming: isStreaming,
+            )
+          else if (isStreaming)
             Text(item.text, style: thoughtStyle)
           else
             MarkdownBody(
@@ -4377,7 +4508,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
                     ),
                   ),
                   const SizedBox(height: 4),
-                  SelectableText(
+                  _selectableChatText(
                     item.result!,
                     style: const TextStyle(
                       fontSize: 11,
@@ -4396,7 +4527,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
                   ),
                 ),
                 const SizedBox(height: 4),
-                SelectableText(
+                _selectableChatText(
                   item.args,
                   style: const TextStyle(
                     fontSize: 11,
@@ -4416,7 +4547,7 @@ class _AgentChatDialogState extends State<AgentChatDialog>
                     ),
                   ),
                   const SizedBox(height: 4),
-                  SelectableText(
+                  _selectableChatText(
                     item.result!,
                     style: const TextStyle(
                       fontSize: 11,

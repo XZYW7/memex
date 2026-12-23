@@ -72,6 +72,12 @@ class ClipboardPreviewService {
 
       if (summary.type == ClipboardPreviewCandidateType.text) {
         final text = summary.text?.trim();
+        // Pasting a Notion connection secret into Settings should never
+        // offer it as a capture or a chat suggestion on the home screen.
+        if (text != null &&
+            RegExp(r'(?:ntn_|secret_)[A-Za-z0-9_-]{16,}').hasMatch(text)) {
+          return null;
+        }
         if (text == null || text.isEmpty) {
           _logger.info('Clipboard preview skipped: empty summary text');
           return null;
@@ -371,11 +377,7 @@ class ClipboardPreviewService {
 
   String _logPreview(String? value) {
     if (value == null || value.isEmpty) return '<none>';
-    final normalized = value.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (normalized.isEmpty) return '<blank>';
-    return normalized.length <= 96
-        ? normalized
-        : '${normalized.substring(0, 96)}...';
+    return '<redacted>';
   }
 }
 

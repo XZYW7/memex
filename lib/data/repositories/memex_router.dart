@@ -1,4 +1,6 @@
 import 'package:memex/domain/models/library_document.dart';
+import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
+import 'package:memex/data/services/notion_diary/notion_reader.dart';
 import 'package:memex/data/services/peer_sync/peer_sync_service.dart';
 import 'package:memex/data/services/peer_sync/peer_sync_engine.dart';
 import 'package:memex/data/repositories/library_home_repository.dart';
@@ -94,6 +96,29 @@ import 'package:memex/domain/models/character_editor.dart';
 
 /// Local data service for Memex. Handles all data operations via local storage (FileSystemService, DB).
 class MemexRouter {
+  NotionDiaryService get _diary => NotionDiaryService.instance;
+  Stream<DiaryStatus> get notionDiaryChanges => _diary.changes;
+
+  Future<String> _diaryUser() async =>
+      await UserStorage.getUserId() ?? (throw const DiaryReadException('account'));
+
+  Future<Result<DiaryStatus>> notionDiaryStatus() =>
+      runResult(() async => _diary.status(await _diaryUser()));
+
+  Future<Result<DiaryStatus>> connectNotionDiary({
+    required String token,
+    required String personal,
+    required String shared,
+  }) => runResult(() async => _diary.connect(await _diaryUser(),
+      token: token, personal: personal, shared: shared));
+
+  Future<Result<DiaryStatus>> refreshNotionDiary({bool automatic = false}) =>
+      runResult(() async => _diary.refresh(await _diaryUser(),
+          automatic: automatic));
+
+  Future<Result<void>> disconnectNotionDiary() =>
+      runResultVoid(() async => _diary.disconnect(await _diaryUser()));
+
   Future<Result<PeerSyncState?>> loadPeerSync() => runResult(() async {
     final userId = await UserStorage.getUserId();
     return userId == null ? null : PeerSyncService.instance.load(userId);
@@ -575,6 +600,7 @@ class MemexRouter {
         throw StateError('Active workspace changed before deletion');
       }
       await _abandonCardCacheRebuild();
+      if (_diary.enabled) await _diary.disconnect(confirmedUserId);
       TableChangeNotifier.instance.dispose();
       await AppDatabase.closeCurrent();
       await deleteLocalAccountFiles(storage, confirmedUserId);
@@ -586,6 +612,7 @@ class MemexRouter {
   }
 
   void _resetAccountState() {
+    _diary.release();
     if (FileSystemService.isInitialized) {
       FileSystemService.instance.abandonCardCacheRebuild();
     }

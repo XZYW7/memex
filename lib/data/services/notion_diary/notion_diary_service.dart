@@ -1,0 +1,340 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:memex/utils/user_storage.dart';
+import 'package:synchronized/synchronized.dart';
+import 'diary_cache.dart';
+import 'diary_query.dart';
+import 'notion_reader.dart';
+
+class DiaryStatus {
+  final String personal, shared;
+  final bool busy;
+  final int ready, total, skipped;
+  final DateTime? lastUpdated;
+  final String? error;
+  const DiaryStatus(
+      {this.personal = '',
+      this.shared = '',
+      this.busy = false,
+      this.ready = 0,
+      this.total = 0,
+      this.skipped = 0,
+      this.lastUpdated,
+      this.error});
+  bool get connected => personal.isNotEmpty || shared.isNotEmpty;
+}
+
+class _Session {
+  final String uid;
+  final DiaryCredentials config;
+  final DiaryCache cache;
+  final Map<String, DiaryEntry> entries;
+  DiaryReader? reader;
+  DateTime? lastUpdated, attempted;
+  Future<void>? refresh;
+  String? error;
+  int total, skipped = 0;
+  DiaryQuery? priority;
+
+  _Session(this.uid, this.config, this.cache, this.entries, this.lastUpdated)
+      : total = entries.length;
+  DiaryStatus get status => DiaryStatus(
+      personal: config.personal,
+      shared: config.shared,
+      busy: reader != null,
+      ready: entries.length,
+      total: total,
+      skipped: skipped,
+      lastUpdated: lastUpdated,
+      error: error);
+}
+
+typedef CacheFactory = Future<DiaryCache> Function(String, DiaryCredentials);
+typedef ReaderFactory = DiaryReader Function(String);
+
+/// Foreground and query-driven, independent of LAN pairing and the capture
+/// pipeline. The authority is always the account's selected Notion page tree.
+class NotionDiaryService {
+  static final instance = NotionDiaryService(
+    enabled: Platform.isAndroid || Platform.isWindows,
+  );
+  final bool enabled;
+  final DiaryVault vault;
+  final CacheFactory _cache;
+  final ReaderFactory _reader;
+  final Future<String?> Function() _user;
+  final Lock _lock = Lock();
+  final Map<String, int> _versions = {};
+  int revision(String uid) => _versions[uid] ?? 0;
+  void _invalidate(String uid) => _versions[uid] = revision(uid) + 1;
+
+  final _events = StreamController<DiaryStatus>.broadcast();
+  Stream<DiaryStatus> get changes => _events.stream;
+  _Session? _session;
+  String? _loadedUid;
+  NotionDiaryService(
+      {this.enabled = true,
+      this.vault = const DiaryVault(),
+      CacheFactory cache = DiaryCache.open,
+      ReaderFactory? reader,
+      Future<String?> Function() user = UserStorage.getUserId})
+      : _cache = cache,
+        _reader = reader ?? ((key) => NotionReader(key)),
+        _user = user;
+
+  Future<void> _check(String uid) async {
+    if (!enabled || uid.isEmpty || await _user() != uid) {
+      throw const DiaryReadException('account');
+    }
+  }
+
+  void release() {
+    final session = _session;
+    if (_loadedUid != null) _invalidate(_loadedUid!);
+    _session = null;
+    _loadedUid = null;
+    session?.reader?.close();
+    if (session != null) _events.add(const DiaryStatus());
+  }
+
+  bool _active(_Session s) => identical(_session, s);
+  Future<void> _guard(_Session s) async {
+    await _check(s.uid);
+    if (!_active(s)) throw const DiaryReadException('account');
+  }
+
+  void _publish(_Session session) {
+    if (_active(session)) _events.add(session.status);
+  }
+
+  Future<_Session?> _load(String uid) => _lock.synchronized(() async {
+        await _check(uid);
+        if (_loadedUid == uid) return _session;
+        release();
+        final version = revision(uid);
+        final config = await vault.read(uid);
+        _Session? next;
+        if (config != null) {
+          final cache = await _cache(uid, config);
+          next = _Session(
+              uid, config, cache, await cache.load(), await cache.updated());
+        }
+        await _check(uid);
+        if (version != revision(uid)) throw const DiaryReadException('account');
+        _loadedUid = uid;
+        return _session = next;
+      });
+
+  Future<DiaryStatus> status(String uid) async =>
+      (await _load(uid))?.status ?? const DiaryStatus();
+
+  Future<DiaryStatus> connect(String uid,
+      {required String token,
+      required String personal,
+      required String shared}) async {
+    String parse(String value) =>
+        value.trim().isEmpty ? '' : NotionReader.pageId(value);
+    final personalId = parse(personal), sharedId = parse(shared);
+    if (personalId == sharedId) throw const DiaryReadException('invalid');
+    if (!RegExp(r'^[!-~]+$').hasMatch(token.trim())) {
+      throw const DiaryReadException('auth');
+    }
+    final config =
+        await DiaryCredentials.create(token.trim(), personalId, sharedId);
+    return _lock.synchronized(() async {
+      await _check(uid);
+      final old = await vault.read(uid);
+      final cache = await _cache(uid, config);
+      await _check(uid);
+      await vault.save(uid, config);
+      release();
+      _invalidate(uid);
+      if (old != null) await (await _cache(uid, old)).clear();
+      await _check(uid);
+      final session = _Session(uid, config, cache, {}, null);
+      _loadedUid = uid;
+      _session = session;
+      _start(session, force: true);
+      return session.status;
+    });
+  }
+
+  Future<void> disconnect(String uid) => _lock.synchronized(() async {
+        await _check(uid);
+        final old = await vault.read(uid);
+        if (_loadedUid == uid) release();
+        _invalidate(uid);
+        await vault.delete(uid);
+        if (old != null) await (await _cache(uid, old)).clear();
+      });
+
+  Future<DiaryStatus> refresh(String uid, {bool automatic = false}) async {
+    if (!enabled) return const DiaryStatus();
+    final session = await _load(uid);
+    if (session == null) return const DiaryStatus();
+    _start(session, force: !automatic);
+    return session.status;
+  }
+
+  void _start(_Session s, {bool force = false, bool query = false}) {
+    if (!_active(s) || s.refresh != null) return;
+    final now = DateTime.now();
+    final wait =
+        query ? const Duration(seconds: 30) : const Duration(minutes: 5);
+    if (!force && s.attempted != null && now.difference(s.attempted!) < wait) {
+      return;
+    }
+    s.attempted = now;
+    s.error = null;
+    s.skipped = 0;
+    s.reader = _reader(s.config.token);
+    s.refresh = _refresh(s, s.reader!);
+    _publish(s);
+  }
+
+  // Change the catalog only after a complete listing. Never let a temporary
+  // timeout prune a user's offline copy. Revoked access fails closed.
+  Future<void> _refresh(_Session s, DiaryReader reader) async {
+    try {
+      final catalog = <String, DiaryPage>{};
+      final roots = {false: s.config.personal, true: s.config.shared};
+      for (final root in roots.entries) {
+        if (root.value.isEmpty) continue;
+        await _guard(s);
+        for (final page in await reader.list(root.value, shared: root.key)) {
+          if (page.shared == root.key) catalog[page.id] = page;
+        }
+      }
+      await _guard(s);
+      s.total = catalog.length;
+      final obsolete = s.entries.keys.where((id) {
+        final p = catalog[id], old = s.entries[id]!.page;
+        return p == null ||
+            p.shared != old.shared ||
+            p.title != old.title ||
+            p.date != old.date ||
+            p.parentId != old.parentId;
+      }).toList();
+      if (obsolete.isNotEmpty) {
+        _invalidate(s.uid);
+        for (final id in obsolete) {
+          s.entries.remove(id);
+        }
+        for (final id in obsolete) {
+          await _guard(s);
+          await s.cache.remove(id);
+        }
+      }
+      final queue = catalog.values.where((page) {
+        final old = s.entries[page.id];
+        return old == null || old.page.edited != page.edited;
+      }).toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+      _publish(s);
+      while (queue.isNotEmpty) {
+        await _guard(s);
+        final priority = s.priority;
+        final i = priority == null
+            ? -1
+            : queue.lastIndexWhere((p) => priority.includes(p.date, p.shared));
+        final page = i < 0 ? queue.removeLast() : queue.removeAt(i);
+        String? text;
+        try {
+          text = await reader.read(page);
+        } on DiaryReadException catch (e) {
+          if (e.code != 'large') rethrow;
+          s.error = 'large';
+        }
+        await _guard(s);
+        if (text == null || text.trim().isEmpty) {
+          if (s.entries.remove(page.id) != null) _invalidate(s.uid);
+          await s.cache.remove(page.id);
+          s.skipped++;
+        } else {
+          final entry = (page: page, text: text);
+          await _lock.synchronized(() async {
+            await _guard(s);
+            await s.cache.put(entry);
+            if (_active(s)) s.entries[page.id] = entry;
+          });
+        }
+        _publish(s);
+      }
+      await _guard(s);
+      if (s.skipped == 0) {
+        await s.cache.markUpdated();
+        s.lastUpdated = DateTime.now();
+      }
+    } catch (error) {
+      if (!_active(s)) return;
+      s.error = error is DiaryReadException ? error.code : 'storage';
+      if (const {'auth', 'permission', 'missing'}.contains(s.error)) {
+        _invalidate(s.uid);
+        s.entries.clear();
+        s.lastUpdated = null;
+        s.total = 0;
+        try {
+          await s.cache.clear();
+        } catch (_) {
+          s.error = 'storage';
+        }
+      }
+    } finally {
+      reader.close();
+      s.reader = null;
+      s.refresh = null;
+      _publish(s);
+    }
+  }
+
+  @visibleForTesting
+  Future<void> waitForRefresh() async {
+    await _session?.refresh;
+  }
+
+  Future<String?> recall(String userId, String question,
+      {String? previousQuestion}) async {
+    if (!enabled) return null;
+    final query = DiaryQuery.parse(question, previous: previousQuestion);
+    if (query == null) return null;
+    final session = await _load(userId);
+    if (session == null) return null;
+    await _guard(session);
+    final version = revision(userId);
+    session.priority = query;
+    try {
+      _start(session, query: true);
+      // Foreground sync can take minutes for large archives. Prioritize a
+      // requested date, but never hold up the chat until the archive finishes.
+      final deadline = Stopwatch()..start();
+      while (session.refresh != null && deadline.elapsedMilliseconds < 4500) {
+        final found = session.entries.values
+            .any((e) => query.includes(e.page.date, e.page.shared));
+        if (found && deadline.elapsedMilliseconds >= 700) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (!_active(session)) return null;
+      }
+      await _guard(session);
+      final status = session.status;
+      if (const {'auth', 'permission', 'missing'}.contains(status.error)) {
+        return 'Diary access unavailable. Check Notion permissions in Settings.';
+      }
+      final entries = session.entries.values.toList();
+      final results = await query.excerpts(entries);
+      await _guard(session);
+      if (version != revision(userId)) return null;
+      final last =
+          status.lastUpdated?.toLocal().toIso8601String() ?? 'not completed';
+      return 'Device diary cache. Personal Diary=${status.personal.isNotEmpty}; '
+          'shared diary (七 only)=${status.shared.isNotEmpty}. '
+          'Available=${status.ready}/${status.total}, skipped=${status.skipped}, '
+          'refreshing=${status.busy}, last full refresh=$last, '
+          'error=${status.error ?? 'none'}. If coverage is incomplete, say so.\n$results';
+    } finally {
+      if (identical(session.priority, query)) session.priority = null;
+    }
+  }
+}

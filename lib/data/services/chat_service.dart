@@ -9,6 +9,7 @@ import 'package:memex/agent/memex_skill_host_agent/memex_skill_host_agent.dart';
 import 'package:memex/agent/run_mode/agent_run_mode.dart';
 import 'package:memex/agent/pure_skill_host_agent/pure_skill_host_agent.dart';
 import 'package:memex/agent/state_util.dart';
+import 'package:memex/agent/super_agent/diary_recall_hook.dart';
 import 'package:memex/agent/super_agent/super_agent.dart';
 import 'package:memex/agent/super_agent/subagent/delegate_progress.dart';
 import 'package:memex/data/services/agent_image_attachment.dart';
@@ -17,6 +18,7 @@ import 'package:memex/data/services/chat_run_registry.dart';
 import 'package:memex/data/services/custom_agent_config_service.dart';
 import 'package:memex/data/model/chat_artifact.dart';
 import 'package:memex/data/services/location_context_service.dart';
+import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/domain/models/custom_agent_config.dart';
 import 'package:memex/domain/models/location_context_config.dart';
 import 'package:memex/domain/models/llm_config.dart';
@@ -772,20 +774,21 @@ class ChatService {
     AgentController? controller;
     SkillSyncResult? skillSync;
     SuperAgentPreMintedRecordHook? preMintedRecordHook;
+    DiaryRecallHook? diaryRecallHook;
 
     try {
       // Check if this session belongs to a custom agent by reading session metadata,
       // then load the latest config from CustomAgentConfigService.
       CustomAgentConfig? customAgentCfg;
-      if (sessionId.isNotEmpty) {
-        final isCustom = await _isCustomAgentSession(userId, sessionId);
-        if (isCustom && agentName.isNotEmpty) {
-          final configs = await CustomAgentConfigService.instance.loadAll(
-            userId,
-          );
-          customAgentCfg =
-              configs.where((c) => c.agentName == agentName).firstOrNull;
-        }
+      final isCustom = sessionId.isEmpty
+          ? null
+          : await _isCustomAgentSession(userId, sessionId);
+      if (isCustom == true && agentName.isNotEmpty) {
+        final configs = await CustomAgentConfigService.instance.loadAll(
+          userId,
+        );
+        customAgentCfg =
+            configs.where((c) => c.agentName == agentName).firstOrNull;
       }
 
       final agentIdForLLM =
@@ -881,6 +884,18 @@ class ChatService {
           forceActiveSkills.add('update_knowledge_insight');
         }
 
+        diaryRecallHook = DiaryRecallHook.forChat(
+          userId: userId,
+          turnId: turnId,
+          agentName: agentName,
+          isCustomAgent: isCustom,
+          scene: scene,
+          sceneId: sceneId,
+          hasReferences: refs?.isNotEmpty == true,
+          message: message,
+          lookup: NotionDiaryService.instance.recall,
+          revision: NotionDiaryService.instance.revision,
+        );
         agent = await SuperAgent.createAgent(
           client: client,
           modelConfig: modelConfig,
@@ -890,6 +905,7 @@ class ChatService {
           controller: controller,
           extraHooks: [
             if (preMintedRecordHook != null) preMintedRecordHook,
+            if (diaryRecallHook != null) diaryRecallHook,
           ],
           forceActiveSkills: forceActiveSkills,
           quickQuery: isQuickQuery,
@@ -1093,6 +1109,7 @@ class ChatService {
       final userMessage = UserMessage(
         userContentParts,
         metadata: {
+          if (diaryRecallHook != null) DiaryRecallHook.homeTurnKey: turnId,
           // Lets the context compressor replace archived image bytes with
           // fs:// filename placeholders (see SuperAgentContextCompressor).
           if (inlinedImageFileNames.isNotEmpty)
@@ -1546,14 +1563,16 @@ class ChatService {
   }
 
   /// Check whether a session file has `is_custom_agent: true`.
-  Future<bool> _isCustomAgentSession(String userId, String sessionId) async {
+  Future<bool?> _isCustomAgentSession(String userId, String sessionId) async {
     try {
       final data = await _chatStorage.loadMetadata(userId, sessionId);
       return data['is_custom_agent'] == true;
     } catch (e) {
       _logger.warning('Failed to read session metadata: $e');
     }
-    return false;
+    // Allow ordinary chat to continue, but keep private sources unavailable
+    // when this session's identity could not be determined.
+    return null;
   }
 
   Future<String> _createSession(

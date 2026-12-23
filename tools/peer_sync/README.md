@@ -1,5 +1,13 @@
 # Memex 局域网同步
 
+## 只想在聊天里查 Notion 日记
+
+在新版 Android Dev 和 Windows 客户端中，分别进入「设置 → Notion 日记」。给同一个 [Notion 内部连接](https://developers.notion.com/guides/connections-and-tokens/internal-connections) 授予日记父页面的读取权限，在每台设备上填一次密钥和父页面链接。个人日记可无署名，共享日记只收录标题明确署名「七」的日期页。标题含「檬」的页会跳过。目录支持按年、月分层的子页面。
+
+客户端直接访问 Notion，在打开、返回前台和提问时检查更新。本机加密缓存独立于时间线。普通聊天或快速问答按日期和关键词查找，最多把 6 篇匹配的片段和出处送给当前模型。断开连接会清除本机密钥和日记缓存，保留已导入卡片和聊天记录。无需运行下方同步助手。
+
+## 交换时间线卡片
+
 让 Memex Dev 和电脑交换时间线卡片。电脑上的配对服务和 Notion 导入器可独立运行。Windows 可双击打包后的 `Memex-Sync.exe`。从源码运行需 Python 3.10 或更新版本、Tk 和本目录的依赖。
 
 ```sh

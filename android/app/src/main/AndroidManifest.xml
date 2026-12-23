@@ -35,6 +35,8 @@
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
+        android:fullBackupContent="@xml/memex_backup_rules"
+        android:dataExtractionRules="@xml/memex_data_extraction_rules"
         android:icon="@mipmap/launcher_icon"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config">

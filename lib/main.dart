@@ -517,7 +517,10 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
       // Pairing is opt-in. On launch/resume, synchronize only an already paired
       // LAN peer; network failures stay retryable in Settings.
-      if (mounted) unawaited(_memexRouter.syncPeer(automatic: true));
+      if (mounted) {
+        unawaited(_memexRouter.syncPeer(automatic: true));
+        unawaited(_memexRouter.refreshNotionDiary(automatic: true));
+      }
 
       // Start onboarding demo on first launch
       if (userId != null) {
@@ -1681,6 +1684,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     // when app enters foreground, ensure event bus is connected
     if (state == AppLifecycleState.resumed) {
       unawaited(_memexRouter.syncPeer(automatic: true));
+      unawaited(_memexRouter.refreshNotionDiary(automatic: true));
       if (!_eventBus.isConnected) {
         _eventBus.connect();
       }
@@ -1723,8 +1727,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       return 'image mime=${candidate.mimeType}, fileName=${candidate.fileName}, '
           'uri=${candidate.imageUri}';
     }
-    return 'text len=${candidate.text?.runes.length ?? 0}, '
-        'preview=${candidate.previewText}';
+    return 'text len=${candidate.text?.runes.length ?? 0}';
   }
 
   Future<void> _openHomeClipboardInSuperAgent() async {

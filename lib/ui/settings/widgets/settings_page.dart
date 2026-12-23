@@ -1,5 +1,8 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:memex/l10n/notion_diary_labels.dart';
+import 'package:memex/ui/settings/view_models/notion_diary_viewmodel.dart';
+import 'package:memex/ui/settings/widgets/notion_diary_screen.dart';
 import 'package:memex/ui/settings/widgets/peer_sync_screen.dart';
 import 'package:memex/ui/settings/view_models/peer_sync_viewmodel.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -407,6 +410,30 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
           const SizedBox(height: 16),
+          if (Platform.isWindows || Platform.isAndroid) ...[
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.auto_stories_outlined),
+                title: Text(UserStorage.l10n.diaryTitle),
+                subtitle: Text(UserStorage.l10n.diarySubtitle),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final vm = NotionDiaryViewModel(router: MemexRouter());
+                  try {
+                    await Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => NotionDiaryScreen(viewModel: vm),
+                      ),
+                    );
+                  } finally {
+                    vm.dispose();
+                  }
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           Card(child: ListTile(
             leading: const Icon(Icons.devices),
             title: Text(UserStorage.l10n.peerSyncTitle),
