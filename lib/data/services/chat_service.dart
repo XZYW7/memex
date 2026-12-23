@@ -19,6 +19,7 @@ import 'package:memex/data/services/custom_agent_config_service.dart';
 import 'package:memex/data/model/chat_artifact.dart';
 import 'package:memex/data/services/location_context_service.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
+import 'package:memex/data/services/notion_diary/diary_cache.dart' show DiaryEntry;
 import 'package:memex/domain/models/custom_agent_config.dart';
 import 'package:memex/domain/models/location_context_config.dart';
 import 'package:memex/domain/models/llm_config.dart';
@@ -884,6 +885,7 @@ class ChatService {
           forceActiveSkills.add('update_knowledge_insight');
         }
 
+        final diarySources = <String, DiaryEntry>{};
         diaryRecallHook = DiaryRecallHook.forChat(
           userId: userId,
           turnId: turnId,
@@ -893,7 +895,10 @@ class ChatService {
           sceneId: sceneId,
           hasReferences: refs?.isNotEmpty == true,
           message: message,
-          lookup: NotionDiaryService.instance.recall,
+          diarySources: diarySources,
+          lookup: (uid, question, {previousQuestion}) =>
+              NotionDiaryService.instance.recall(uid, question,
+                  previousQuestion: previousQuestion, diarySources: diarySources),
           revision: NotionDiaryService.instance.revision,
         );
         agent = await SuperAgent.createAgent(

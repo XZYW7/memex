@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:convert';
 import 'dart:async';
 import 'package:path/path.dart' as path;
@@ -1897,7 +1898,7 @@ class FileSystemService {
   }
 
   /// Convert YAML object to Map<String, dynamic>
-  Map<String, dynamic> _yamlToMap(dynamic yaml) {
+  static Map<String, dynamic> _yamlToMap(dynamic yaml) {
     if (yaml == null) {
       return {};
     }
@@ -1915,7 +1916,7 @@ class FileSystemService {
   }
 
   /// Convert YAML value to Dart value
-  dynamic _yamlToValue(dynamic value) {
+  static dynamic _yamlToValue(dynamic value) {
     if (value == null) {
       return null;
     } else if (value is YamlMap) {
@@ -2612,6 +2613,59 @@ class FileSystemService {
         .replaceAll('#', '_');
   }
 
+  /// Audit the source files even when the card search index is rebuilding.
+  /// Bound memory, avoid UI-thread YAML parsing and never log a broken card's
+  /// contents. Null rows indicate unreadable files, not missing records.
+  Stream<CardData?> scanTaggedCards(String userId, String tag,
+      {bool Function()? cancelled}) async* {
+    final root = Directory(getCardsPath(userId));
+    if (!await root.exists()) return;
+    final batch = <String, String>{};
+    await for (final file in root.list(recursive: true, followLinks: false)) {
+      if (cancelled?.call() == true) return;
+      if (file is! File || !file.path.endsWith('.yaml')) continue;
+      final id = factIdFromCardPath(file.path);
+      if (id == null ||
+          !RegExp(r'^\d{4}/\d\d/\d\d\.md#ts_\d+$').hasMatch(id) ||
+          !path.equals(file.path, getCardPath(userId, id))) {
+        yield null;
+        continue;
+      }
+      batch[id] = file.path;
+      if (batch.length == 24) {
+        for (final card in await _readTaggedBatch(batch, tag)) {
+          yield card;
+        }
+        batch.clear();
+      }
+    }
+    if (batch.isNotEmpty) {
+      for (final card in await _readTaggedBatch(batch, tag)) {
+        yield card;
+      }
+    }
+  }
+
+  static Future<List<CardData?>> _readTaggedBatch(
+          Map<String, String> batch, String tag) =>
+      Isolate.run(() {
+        final rows = <CardData?>[];
+        for (final file in batch.entries) {
+          try {
+            final raw = loadYaml(File(file.value).readAsStringSync());
+            final card = CardData.fromJson(_yamlToMap(raw));
+            if (card.factId != file.key) {
+              rows.add(null);
+            } else if (card.deleted != true && card.tags.contains(tag)) {
+              rows.add(card);
+            }
+          } catch (_) {
+            rows.add(null);
+          }
+        }
+        return rows;
+      });
+
   /// Read the Markdown documents listed by the PKM service.
   Future<String> readLibraryMarkdown(String userId, String relativePath) async {
     final root = getPkmPath(userId);
@@ -2627,7 +2681,7 @@ class FileSystemService {
 
   /// Get recently modified PKM files
   Future<List<Map<String, dynamic>>> getRecentPkmFiles(String userId,
-      {int limit = 10, bool forceRefresh = false}) async {
+      {int limit = 10, bool forceRefresh = false, bool strict = false}) async {
     final now = DateTime.now();
     final cache = _recentPkmCache;
     if (shouldReuseRecentPkmCache(
@@ -2666,6 +2720,7 @@ class FileSystemService {
     try {
       entities = await dir.list(recursive: true, followLinks: false).toList();
     } catch (e) {
+      if (strict) rethrow;
       _logger.warning('Error listing PKM directory: $e');
       return [];
     }
@@ -2680,6 +2735,9 @@ class FileSystemService {
     final stats = await Future.wait(files.map((file) async {
       try {
         final stat = await file.stat();
+        if (strict && stat.type != FileSystemEntityType.file) {
+          throw const FileSystemException('PKM document unavailable');
+        }
         return <String, dynamic>{
           'name': path.basename(file.path),
           'path': relativePkmPath(file.path, root: pkmPath),
@@ -2688,6 +2746,7 @@ class FileSystemService {
           'isAiGenerated': false,
         };
       } catch (_) {
+        if (strict) rethrow;
         return null;
       }
     }));

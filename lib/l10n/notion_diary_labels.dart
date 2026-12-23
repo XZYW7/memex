@@ -4,6 +4,10 @@ extension NotionDiaryLabels on AppLocalizations {
   bool get _zh => localeName.startsWith('zh');
 
   String get diaryTitle => _zh ? 'Notion 日记' : 'Notion diary';
+  String get diaryAudit => _zh ? '旧日记与 PKM 检查' : 'Check old diaries and PKM';
+  String get diaryAuditHint => _zh
+      ? '只读检查本机卡片、日记缓存和知识库，无需导出。'
+      : 'Review cards, cached entries and notes on this device. No export needed.';
   String get diaryWriteTitle => _zh ? '写日记' : 'Write diary';
   String get diarySubtitle => _zh
       ? '在时间线写日记，在聊天里查往事'

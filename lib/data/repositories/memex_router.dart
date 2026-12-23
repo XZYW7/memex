@@ -1,6 +1,7 @@
 import 'package:memex/domain/models/library_document.dart';
 import 'package:memex/domain/models/diary_draft.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
+import 'package:memex/data/services/notion_diary/diary_audit.dart';
 import 'package:memex/data/services/notion_diary/notion_reader.dart';
 import 'package:memex/data/services/peer_sync/peer_sync_service.dart';
 import 'package:memex/data/services/peer_sync/peer_sync_engine.dart';
@@ -105,6 +106,9 @@ class MemexRouter {
 
   Future<Result<DiaryStatus>> notionDiaryStatus() =>
       runResult(() async => _diary.status(await _diaryUser()));
+
+  Future<Result<DiaryAudit>> auditDiary(bool Function() cancelled) =>
+      runResult(() async => _diary.audit(await _diaryUser(), cancelled));
 
   Future<Result<DiaryStatus>> connectNotionDiary({
     required String token,

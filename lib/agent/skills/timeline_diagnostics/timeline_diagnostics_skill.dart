@@ -8,19 +8,22 @@ import 'package:memex/utils/user_storage.dart';
 
 final _logger = getLogger('TimelineDiagnosticsSkill');
 
+typedef DiaryCopyCheck = bool Function(String userId, CardData card);
+typedef _CardHit = ({String id, CardData? card, String? snippet});
+
 /// Focused Timeline/Card lookup tools for Super Agent.
 ///
 /// This skill helps the agent find a card and inspect the exact local state
 /// needed to repair it through manage_timeline_card. It does not retry or
 /// mutate cards directly.
 class TimelineDiagnosticsSkill extends Skill {
-  TimelineDiagnosticsSkill()
+  TimelineDiagnosticsSkill({DiaryCopyCheck? isRecalledDiaryCopy})
       : super(
           name: 'timeline_diagnostics',
           description:
               'Finds and inspects Memex Timeline cards. Use when the user refers to an existing card, a past record, or a failed/wrong Timeline card that may need repair.',
           systemPrompt: _buildSystemPrompt(),
-          tools: _buildTools(),
+          tools: _buildTools(isRecalledDiaryCopy),
         );
 
   static String _buildSystemPrompt() {
@@ -38,7 +41,7 @@ Tool policy:
 ''';
   }
 
-  static List<Tool> _buildTools() {
+  static List<Tool> _buildTools(DiaryCopyCheck? isRecalledDiaryCopy) {
     return [
       Tool(
         name: 'search_timeline_cards',
@@ -66,6 +69,7 @@ Tool policy:
           return searchTimelineCards(
             query: query,
             limit: limit,
+            isRecalledDiaryCopy: isRecalledDiaryCopy,
           );
         },
       ),
@@ -101,6 +105,7 @@ Tool policy:
     String? query,
     int limit = 10,
     String? userId,
+    DiaryCopyCheck? isRecalledDiaryCopy,
   }) async {
     final safeLimit = limit.clamp(1, 30).toInt();
     final resolvedUserId = userId ?? await _resolveUserId();
@@ -119,6 +124,8 @@ Tool policy:
     return _formatSearchResults(
       query: trimmedQuery.isEmpty ? null : trimmedQuery,
       results: formattedResults,
+      userId: resolvedUserId,
+      isRecalledDiaryCopy: isRecalledDiaryCopy,
     );
   }
 
@@ -169,12 +176,7 @@ Tool policy:
     return data;
   }
 
-  static Future<String?> _createdAtLocalForCard({
-    required String userId,
-    required String cardId,
-  }) async {
-    if (cardId.isEmpty) return null;
-    final card = await _safeReadCard(userId, cardId);
+  static String? _createdAtLocalForCard(CardData? card) {
     final timestamp = card?.timestamp;
     if (timestamp == null || timestamp <= 0) {
       return null;
@@ -182,7 +184,7 @@ Tool policy:
     return formatLocalDateTimeWithZone(dateTimeFromUnixSeconds(timestamp));
   }
 
-  static Future<List<Map<String, dynamic>>> _searchTimelineCardResults({
+  static Future<List<_CardHit>> _searchTimelineCardResults({
     required String userId,
     required String query,
     required int limit,
@@ -191,30 +193,27 @@ Tool policy:
       query,
       limit: limit,
     );
-    final formattedResults = <Map<String, dynamic>>[];
+    final formattedResults = <_CardHit>[];
     for (final result in results) {
       final cardId = result['fact_id']?.toString() ?? '';
-      formattedResults.add({
-        'card_id': cardId,
-        'created_at_local': await _createdAtLocalForCard(
-          userId: userId,
-          cardId: cardId,
-        ),
-        'content_snippet': _stripSnippetMarkup(
+      formattedResults.add((
+        id: cardId,
+        card: cardId.isEmpty ? null : await _safeReadCard(userId, cardId),
+        snippet: _stripSnippetMarkup(
           result['content_snippet']?.toString() ?? '',
         ),
-      });
+      ));
     }
     return formattedResults;
   }
 
-  static Future<List<Map<String, dynamic>>> _recentTimelineCardResults({
+  static Future<List<_CardHit>> _recentTimelineCardResults({
     required String userId,
     required int limit,
   }) async {
     final fs = FileSystemService.instance;
     final cardFiles = await fs.listAllCardFiles(userId);
-    final results = <Map<String, dynamic>>[];
+    final results = <_CardHit>[];
 
     for (final cardFile in cardFiles) {
       if (results.length >= limit) break;
@@ -222,20 +221,10 @@ Tool policy:
       if (cardId == null) continue;
       final card = await _safeReadCard(userId, cardId);
       if (card == null || card.deleted == true) continue;
-      results.add(_cardSearchResult(card));
+      results.add((id: cardId, card: card, snippet: null));
     }
 
     return results;
-  }
-
-  static Map<String, dynamic> _cardSearchResult(CardData card) {
-    return {
-      'card_id': card.factId,
-      'created_at_local': card.timestamp > 0
-          ? formatLocalDateTimeWithZone(dateTimeFromUnixSeconds(card.timestamp))
-          : null,
-      'content_snippet': _cardSnippet(card),
-    };
   }
 
   static String _cardSnippet(CardData card) {
@@ -255,7 +244,9 @@ Tool policy:
 
   static String _formatSearchResults({
     required String? query,
-    required List<Map<String, dynamic>> results,
+    required List<_CardHit> results,
+    required String userId,
+    required DiaryCopyCheck? isRecalledDiaryCopy,
   }) {
     if (results.isEmpty) {
       return query == null
@@ -268,11 +259,20 @@ Tool policy:
         ? 'Recent timeline cards:'
         : 'Timeline card search results:');
     for (var i = 0; i < results.length; i++) {
-      final result = results[i];
+      final hit = results[i];
+      final card = hit.card;
       buffer
-        ..writeln('${i + 1}. ${result['card_id']}')
-        ..writeln('   Created: ${result['created_at_local'] ?? 'unknown'}');
-      final snippet = result['content_snippet']?.toString().trim() ?? '';
+        ..writeln('${i + 1}. ${hit.id}')
+        ..writeln('   Created: ${_createdAtLocalForCard(card) ?? 'unknown'}');
+      // Check after all asynchronous reads so a disconnected diary cannot
+      // affect earlier hits. Do not put source metadata into tool history.
+      final duplicate = card != null &&
+          card.factId == hit.id &&
+          isRecalledDiaryCopy?.call(userId, card) == true;
+      final snippet = duplicate
+          ? 'Same diary source, not independent evidence. '
+              'Use inspect_timeline_card for the full card.'
+          : hit.snippet?.trim() ?? (card == null ? '' : _cardSnippet(card));
       if (snippet.isNotEmpty) {
         buffer.writeln('   Snippet: $snippet');
       }
@@ -325,8 +325,9 @@ Tool policy:
   static Future<String?> createdAtLocalForCardForTesting({
     required String userId,
     required String cardId,
-  }) {
-    return _createdAtLocalForCard(userId: userId, cardId: cardId);
+  }) async {
+    if (cardId.isEmpty) return null;
+    return _createdAtLocalForCard(await _safeReadCard(userId, cardId));
   }
 
   static Future<CardData?> _safeReadCard(String userId, String cardId) async {

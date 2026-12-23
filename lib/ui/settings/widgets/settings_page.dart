@@ -4,6 +4,8 @@ import 'package:memex/l10n/notion_diary_labels.dart';
 import 'package:memex/ui/diary/widgets/diary_editor_screen.dart';
 import 'package:memex/ui/settings/view_models/notion_diary_viewmodel.dart';
 import 'package:memex/ui/settings/widgets/notion_diary_screen.dart';
+import 'package:memex/ui/settings/widgets/diary_audit_screen.dart';
+import 'package:memex/ui/settings/view_models/diary_audit_viewmodel.dart';
 import 'package:memex/ui/settings/widgets/peer_sync_screen.dart';
 import 'package:memex/ui/settings/view_models/peer_sync_viewmodel.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -426,6 +428,19 @@ class _SettingsPageState extends State<SettingsPage> {
                       MaterialPageRoute(
                         builder: (_) => NotionDiaryScreen(
                           viewModel: vm,
+                          onAudit: (context) async {
+                            final audit = DiaryAuditViewModel(router: MemexRouter());
+                            try {
+                              await Navigator.push<void>(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => DiaryAuditScreen(viewModel: audit),
+                                ),
+                              );
+                            } finally {
+                              audit.dispose();
+                            }
+                          },
                           onWrite: (context) =>
                               openDiaryEditor(context, router: MemexRouter()),
                         ),

@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:memex/agent/super_agent/diary_recall_hook.dart';
 import 'package:memex/data/services/notion_diary/diary_cache.dart';
+import 'package:memex/data/services/notion_diary/legacy_diary_match.dart';
+import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/notion_reader.dart';
 import 'package:memex/domain/models/diary_draft.dart';
@@ -177,7 +179,7 @@ void main() {
           '/v1/pages/$_signedDay/markdown',
         ]));
 
-    final sent = await _ask(service, _question);
+    final sent = await _ask(service, _question, verifySources: true);
     expect(sent.last, _question);
     final evidence = sent.first;
     expect(evidence, contains('2026-01-02'));
@@ -269,8 +271,10 @@ class _MemoryVault extends DiaryVault {
   }
 }
 
-Future<List<String>> _ask(NotionDiaryService service, String question) async {
+Future<List<String>> _ask(NotionDiaryService service, String question,
+    {bool verifySources = false}) async {
   const turn = 'typed-turn';
+  final sources = <String, DiaryEntry>{};
   final hook = DiaryRecallHook.forChat(
       userId: _user,
       turnId: turn,
@@ -280,7 +284,9 @@ Future<List<String>> _ask(NotionDiaryService service, String question) async {
       sceneId: null,
       hasReferences: false,
       message: question,
-      lookup: service.recall,
+      diarySources: sources,
+      lookup: (uid, text, {previousQuestion}) => service.recall(uid, text,
+          previousQuestion: previousQuestion, diarySources: sources),
       revision: service.revision);
   final client = _Model();
   final agent = StatefulAgent(
@@ -300,6 +306,28 @@ Future<List<String>> _ask(NotionDiaryService service, String question) async {
     }),
   ], useStream: false);
   final history = jsonEncode(agent.state.toJson());
+  if (verifySources) {
+    expect(sources.values.map((entry) => entry.page.id),
+        unorderedEquals([_ownDay, _signedDay]));
+    for (final entry in sources.values) {
+      final id = legacyDiaryId(entry.page)!;
+      expect(history, isNot(contains(id)));
+      final card = CardData(
+          factId: id,
+          timestamp: 1,
+          status: 'completed',
+          title: entry.page.title,
+          fact: entry.text,
+          tags: const [
+            'Notion'
+          ],
+          uiConfigs: [
+            UiConfig(templateId: 'classic_card', data: {'content': entry.text})
+          ]);
+      expect(hook!.isRecalledDiaryCopy(_user, card), isTrue);
+      expect(hook.isRecalledDiaryCopy('other', card), isFalse);
+    }
+  }
   expect(history, isNot(contains('个人记录里的果园')));
   expect(history, isNot(contains('鹅卵石里的散步')));
   return client.requests.single.contents

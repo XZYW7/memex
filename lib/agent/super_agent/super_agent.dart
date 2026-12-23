@@ -15,6 +15,7 @@ import 'package:memex/agent/skills/knowledge_insight/knowledge_insight_skill.dar
 import 'package:memex/agent/skills/timeline_diagnostics/timeline_diagnostics_skill.dart';
 import 'package:memex/agent/common_tools.dart';
 import 'package:memex/agent/state_util.dart';
+import 'package:memex/agent/super_agent/diary_recall_hook.dart';
 import 'package:memex/agent/super_agent/prompts.dart';
 import 'package:memex/agent/super_agent/subagent/delegate_subagent_tool.dart';
 import 'package:memex/agent/super_agent/super_agent_harness.dart';
@@ -187,7 +188,12 @@ class SuperAgent {
       KnowledgeInsightSkill(),
       TimelineCardSkill(),
       DynamicTimelineUiSkill(),
-      TimelineDiagnosticsSkill(),
+      TimelineDiagnosticsSkill(
+        isRecalledDiaryCopy: extraHooks
+            .whereType<DiaryRecallHook>()
+            .firstOrNull
+            ?.isRecalledDiaryCopy,
+      ),
       PkmSkill(workingDirectory: '/PKM'),
       SystemActionSkill(),
     ];

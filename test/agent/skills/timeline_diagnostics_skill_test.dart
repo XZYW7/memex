@@ -99,6 +99,57 @@ void main() {
       expect(result, contains('测试图片'));
     });
 
+    test('only this turn masks identical diary snippets in recent and FTS hits',
+        () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      AppDatabase.setTestInstance(db);
+      addTearDown(AppDatabase.closeCurrent);
+      const body = 'An orchard diary entry';
+      final card = CardData(
+        factId: cardId,
+        timestamp: _recordTimestamp,
+        status: 'completed',
+        title: '20260610',
+        tags: const ['Notion'],
+        fact: body,
+        uiConfigs: const [
+          UiConfig(templateId: 'classic_card', data: {'content': body}),
+        ],
+      );
+      await FileSystemService.instance.safeWriteCardFile(userId, cardId, card);
+      await db.searchDao.upsertCardFts(
+        factId: cardId,
+        title: card.title!,
+        tags: 'Notion',
+        content: body,
+        insight: '',
+      );
+      final skill = TimelineDiagnosticsSkill(
+        isRecalledDiaryCopy: (uid, hit) =>
+            uid == userId && hit.factId == cardId && hit.fact == body,
+      );
+      final search = skill.tools!
+          .firstWhere((tool) => tool.name == 'search_timeline_cards')
+          .executable!;
+      for (final query in [null, 'orchard']) {
+        final result = await search(<String, dynamic>{'query': query});
+        expect(result, contains(cardId));
+        expect(result, contains(formatLocalDateTimeWithZone(_recordDateTime)));
+        expect(result, contains('Snippet: Same diary source'));
+        expect(result, contains('inspect_timeline_card'));
+        expect(result, isNot(contains('orchard')));
+        expect(result, isNot(contains('notion.so')));
+        final normal = await TimelineDiagnosticsSkill.searchTimelineCards(
+            query: query, userId: userId);
+        expect(normal, contains('orchard'));
+      }
+      final inspect = skill.tools!
+          .firstWhere((tool) => tool.name == 'inspect_timeline_card')
+          .executable!;
+      expect(
+          await inspect(<String, dynamic>{'card_id': cardId}), contains(body));
+    });
+
     test(
         'inspect returns original input context and current card data without comments',
         () async {

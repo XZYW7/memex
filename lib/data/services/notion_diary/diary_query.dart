@@ -185,10 +185,18 @@ class DiaryQuery {
         !(to?.isBefore(d) ?? false);
   }
 
-  Future<String> excerpts(List<DiaryEntry> candidates) =>
-      Isolate.run(() => _rank(candidates));
+  Future<String> excerpts(List<DiaryEntry> candidates) async =>
+      (await select(candidates)).text;
 
-  String _rank(List<DiaryEntry> entries) {
+  // Carry the actual selected page IDs separately from untrusted Markdown.
+  Future<({String text, List<String> ids})> select(
+          List<DiaryEntry> candidates) =>
+      Isolate.run(() {
+        final ids = <String>[];
+        return (text: _rank(candidates, ids), ids: ids);
+      });
+
+  String _rank(List<DiaryEntry> entries, List<String> selected) {
     if (followUp && from == null && to == null) {
       return 'No date anchor for this follow-up. Ask for a date before searching further.';
     }
@@ -229,6 +237,7 @@ class DiaryQuery {
     if (followUp) out.write('Follow-up about the preceding question. ');
     for (final match in sample) {
       final page = match.entry.page;
+      selected.add(page.id);
       final excerpt = QueryMatcher.snippet(
           content: match.entry.text,
           matchIndexes: [match.pos],

@@ -7,10 +7,12 @@ import 'package:memex/utils/user_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class NotionDiaryScreen extends StatefulWidget {
-  const NotionDiaryScreen({super.key, required this.viewModel, this.onWrite});
+  const NotionDiaryScreen(
+      {super.key, required this.viewModel, this.onWrite, this.onAudit});
 
   final NotionDiaryViewModel viewModel;
   final Future<void> Function(BuildContext context)? onWrite;
+  final Future<void> Function(BuildContext context)? onAudit;
 
   @override
   State<NotionDiaryScreen> createState() => _NotionDiaryScreenState();
@@ -86,6 +88,22 @@ class _NotionDiaryScreenState extends State<NotionDiaryScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (widget.onAudit != null && !_editing) ...[
+                        Card(
+                          margin: EdgeInsets.zero,
+                          child: ListTile(
+                            key: const Key('diary-audit'),
+                            leading: const Icon(Icons.fact_check_outlined),
+                            title: Text(l.diaryAudit),
+                            subtitle: Text(l.diaryAuditHint),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _vm.pending
+                                ? null
+                                : () => widget.onAudit!(context),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       if (_vm.pending) const LinearProgressIndicator(),
                       if (status == null) ...[
                         if (_vm.error != null) ...[

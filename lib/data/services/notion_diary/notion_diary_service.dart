@@ -7,6 +7,7 @@ import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 import 'diary_cache.dart';
 import 'diary_query.dart';
+import 'diary_audit.dart';
 import 'notion_reader.dart';
 
 class DiaryStatus {
@@ -141,6 +142,23 @@ class NotionDiaryService {
 
   Future<DiaryStatus> status(String uid) async =>
       (await _load(uid))?.status ?? const DiaryStatus();
+
+  /// Local snapshot only. This action never starts a refresh or calls an LLM.
+  Future<DiaryAudit> audit(String uid, bool Function() cancelled) async {
+    final session = await _load(uid);
+    final version = revision(uid);
+    bool stopped() =>
+        cancelled() ||
+        uid != _loadedUid ||
+        !identical(session, _session) ||
+        revision(uid) != version;
+    final report = await DiaryAudit.scan(uid,
+        entries: session?.entries.values.toList() ?? const <DiaryEntry>[],
+        cancelled: stopped);
+    await _check(uid);
+    if (stopped()) throw const DiaryReadException('account');
+    return report;
+  }
 
   Future<DiaryStatus> connect(String uid,
       {required String token,
@@ -447,7 +465,8 @@ class NotionDiaryService {
   }
 
   Future<String?> recall(String userId, String question,
-      {String? previousQuestion}) async {
+      {String? previousQuestion, Map<String, DiaryEntry>? diarySources}) async {
+    diarySources?.clear();
     if (!enabled) return null;
     final query = DiaryQuery.parse(question, previous: previousQuestion);
     if (query == null) return null;
@@ -476,9 +495,17 @@ class NotionDiaryService {
         return 'Diary access unavailable. Check Notion permissions in Settings.';
       }
       final entries = session.entries.values.toList();
-      final results = await query.excerpts(entries);
+      final selection = await query.select(entries);
       await _guard(session);
       if (version != revision(userId)) return null;
+      // Bind this turn to the exact snapshot used for the excerpts even if
+      // another refresh completed while the ranker was running.
+      if (diarySources != null && selection.ids.isNotEmpty) {
+        final ids = selection.ids.toSet();
+        diarySources.addAll(indexLegacyPages(
+            entries.where((entry) => ids.contains(entry.page.id))));
+      }
+      final results = selection.text;
       final last =
           status.lastUpdated?.toLocal().toIso8601String() ?? 'not completed';
       return 'Device diary cache. Personal Diary=${status.personal.isNotEmpty}; '
