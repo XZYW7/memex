@@ -23,10 +23,13 @@ Future<void> deleteWorkspaceTestRoot(Directory root) async {
       return;
     } on PathNotFoundException {
       if (!await root.exists()) return;
-    } on PathAccessException catch (error) {
-      // Drift's shared isolate can still be releasing its final database
-      // handle after close() returns. Windows refuses to unlink open files.
-      if (!Platform.isWindows || error.osError?.errorCode != 32) rethrow;
+    } on FileSystemException catch (error) {
+      // Windows can still be releasing a handle (32) or finishing a write
+      // during recursive cleanup (145). Always fail if the retry expires.
+      if (!Platform.isWindows ||
+          !const {32, 145}.contains(error.osError?.errorCode)) {
+        rethrow;
+      }
     }
     if (deadline.elapsed >= const Duration(seconds: 3)) {
       await root.delete(recursive: true);

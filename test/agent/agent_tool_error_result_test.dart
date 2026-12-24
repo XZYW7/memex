@@ -16,6 +16,8 @@ import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/workspace_test_paths.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -38,10 +40,8 @@ void main() {
     });
 
     tearDown(() async {
-      if (await tempRoot.exists()) {
-        await tempRoot.delete(recursive: true);
-      }
       await db.close();
+      await deleteWorkspaceTestRoot(tempRoot);
     });
 
     test('save_timeline_card with a non-existent fact_id is a tool error',
