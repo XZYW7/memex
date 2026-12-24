@@ -53,6 +53,21 @@ MemeX stylized
       expect(result, contains('/Facts/case.md'));
     });
 
+    test('normalizes nested paths without changing backslashes in note text',
+        () async {
+      final file = File(p.join(factsDir.path, 'sub', 'example.md'));
+      await file.create(recursive: true);
+      await file.writeAsString(r'Example \n and C:\Local\test');
+      final result = await service.grepFiles(
+        pattern: 'Example',
+        searchPath: '/Facts',
+        workingDirectory: tempDir.path,
+        outputMode: 'content',
+        n: true,
+      );
+      expect(result, r'/Facts/sub/example.md:1:Example \n and C:\Local\test');
+    });
+
     test(
       'content mode accepts leading (?i) with context and line numbers',
       () async {

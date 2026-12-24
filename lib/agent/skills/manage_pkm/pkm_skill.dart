@@ -15,6 +15,14 @@ import 'package:path/path.dart' as p;
 
 /// Skill for PKM Agent - organizes user input into P.A.R.A knowledge base structure
 class PkmSkill extends Skill {
+  /// Shared organization guidance for a source that may have no Timeline card.
+  /// The interactive workflow's file tools and card update rules do not apply.
+  static String get proposalGuidance => '''
+${Prompts.pkmCategories}
+${Prompts.pkmTopicRules}
+${UserStorage.l10n.pkmFileLanguageInstruction}
+${UserStorage.l10n.pkmInsightLanguageInstruction}''';
+
   /// When provided, [stopAfterUpdateCardInsightRef] must be a single-element
   /// list; read tool sets ref[0] = false when it returns system-reminder so
   /// update_card_insight won't stop the agent (model can fix structure).

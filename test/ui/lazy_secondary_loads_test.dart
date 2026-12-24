@@ -4,6 +4,10 @@ import 'package:memex/data/services/event_bus_service.dart';
 import 'package:memex/ui/insight/view_models/insight_viewmodel.dart';
 import 'package:memex/ui/knowledge/view_models/knowledge_base_viewmodel.dart';
 
+// The real singleton starts platform storage during construction. These
+// view models must make no router calls until their first explicit load.
+class _NoLoads extends Fake implements MemexRouter {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -12,14 +16,14 @@ void main() {
   });
 
   test('InsightViewModel does not start in a loading state', () {
-    final vm = InsightViewModel(router: MemexRouter());
+    final vm = InsightViewModel(router: _NoLoads());
     addTearDown(vm.dispose);
     expect(vm.isLoading, isFalse);
     expect(vm.insights, isNull);
   });
 
   test('KnowledgeBaseViewModel does not start in a loading state', () {
-    final vm = KnowledgeBaseViewModel(router: MemexRouter());
+    final vm = KnowledgeBaseViewModel(router: _NoLoads());
     addTearDown(vm.dispose);
     expect(vm.isLoading, isFalse);
     expect(vm.documents, isEmpty);

@@ -108,9 +108,11 @@ final Map<String, _SubagentPreset> _subagentPresets = {
 /// several in PARALLEL, emit multiple `delegate_to_subagent` calls in the SAME
 /// turn — the agent loop executes a turn's tool calls concurrently. The parent
 /// owns merging the results and the final user-facing reply.
-Tool buildDelegateToSubagentTool() {
-  final agentTypes = _subagentPresets.keys.toList(growable: false);
-  final agentTypeDescriptions = _subagentPresets.entries
+Tool buildDelegateToSubagentTool({bool pkmQueued = false}) {
+  final presets = Map<String, _SubagentPreset>.of(_subagentPresets);
+  if (pkmQueued) presets.remove('pkm');
+  final agentTypes = presets.keys.toList(growable: false);
+  final agentTypeDescriptions = presets.entries
       .map((entry) => '${entry.key}: ${entry.value.description}')
       .join(' ');
   return Tool(
@@ -194,7 +196,7 @@ Tool buildDelegateToSubagentTool() {
       final taskInput = _resolveTaskInput(args);
       final agent_type = args['agent_type']?.toString() ?? '';
 
-      final preset = _subagentPresets[agent_type];
+      final preset = presets[agent_type];
       if (preset == null) {
         throw ArgumentError(
           'Unknown agent_type "$agent_type". Supported values: ${agentTypes.join(', ')}.',

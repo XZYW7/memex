@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:memex/data/repositories/memex_router.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
 import 'package:memex/domain/models/timeline_card_model.dart';
 import 'package:memex/utils/result.dart';
 
 // Only the text crosses the isolate boundary. Collect unique source IDs in
 // document order while converting every marker (including repeated links).
 (String, List<String>) _prepareMarkdown(String text) {
+  text = visiblePkmText(text);
   if (!text.contains('fact_id:')) return (text, const <String>[]);
   final ids = <String>{};
   final markdown = text.replaceAllMapped(

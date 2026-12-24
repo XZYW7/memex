@@ -19,8 +19,8 @@ extension _AuditLabels on AppLocalizations {
         AuditGroup.unknown => zh ? '暂时无法核对' : 'Unverified cards',
         AuditGroup.exact => zh ? '与日记缓存一致' : 'Identical to cached entries',
         AuditGroup.duplicates => zh ? '全文相同的副本' : 'Exact duplicates',
-        AuditGroup.mixed => zh ? '同时引用旧日记和其他记录' : 'Mixed sources',
-        AuditGroup.imported => zh ? '只找到旧日记引用' : 'Only diary references found',
+        AuditGroup.mixed => zh ? '同时引用日记和其他记录' : 'Mixed sources',
+        AuditGroup.imported => zh ? '只找到日记引用' : 'Only diary references found',
         AuditGroup.unlinked => zh ? '没找到来源标记' : 'No source markers found',
         AuditGroup.other => zh ? '其他来源' : 'Other sources',
       };
@@ -50,8 +50,8 @@ extension _AuditLabels on AppLocalizations {
             ? '可能是手写文章或早期文档。缺少来源不代表可以删除。'
             : 'These may be handwritten or older notes. Keep them for review.',
         AuditGroup.other => zh
-            ? '有来源标记，但未发现与已核对日记卡的关联。'
-            : 'These markers do not reference any verified diary cards.',
+            ? '有来源标记，未找到直接引用的 Notion 日记或已核对的旧日记卡。'
+            : 'These sources include neither direct Notion diary references nor verified diary cards.',
       };
   String get copyCounts => zh ? '只复制统计数字' : 'Copy counts only';
   String get cardsTitle => zh ? '带 Notion 标签的卡片' : 'Cards tagged Notion';
@@ -251,9 +251,12 @@ class _DiaryAuditScreenState extends State<DiaryAuditScreen> {
       child: Column(children: [
         ListTile(
             title: Text(item.path),
+            isThreeLine: true,
             subtitle: Text(l.zh
-                ? '来源 ${item.sourceCount} 条 · 已核对日记 ${item.legacyCount} 条'
-                : '${item.sourceCount} sources · ${item.legacyCount} verified diary cards'),
+                ? '共 ${item.sourceCount} 条来源\n'
+                    'Notion 日记 ${item.directCount} · 已核对旧日记卡 ${item.legacyCount} · 其他 ${item.otherCount}'
+                : '${item.sourceCount} sources\n'
+                    'Direct Notion ${item.directCount} · Verified diary cards ${item.legacyCount} · Other ${item.otherCount}'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => open(item.path)),
         if (item.duplicateOf case final String other)

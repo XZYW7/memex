@@ -40,6 +40,21 @@ enum StorageLocation {
 
 /// User storage: userId persistence and per-user workspace storage preference.
 class UserStorage {
+  static const _pkmProcessingPrefix = 'device.pkmProcessing.';
+  // A paused queue still owns capture filing. Do not fall back to the
+  // independent chat worker until the user's settings are actually reset.
+  static Future<bool> usesPkmQueue(String uid) async =>
+      (await sharedPrefs()).containsKey('$_pkmProcessingPrefix$uid');
+  static Future<bool> pkmProcessingEnabled(String uid) async =>
+      (await sharedPrefs()).getBool('$_pkmProcessingPrefix$uid') == true;
+
+  static Future<void> setPkmProcessing(String uid, bool enabled) async {
+    if (!await (await sharedPrefs())
+        .setBool('$_pkmProcessingPrefix$uid', enabled)) {
+      throw StateError('Unable to persist processing setting');
+    }
+  }
+
   /// Pairing secrets and sync baselines are scoped to the current local account.
   static Future<String?> peerSyncState(String userId) async =>
       (await sharedPrefs()).getString('peerSync.v1.$userId');
@@ -132,6 +147,7 @@ class UserStorage {
     _libraryPinsPrefix,
     _libraryHiddenPrefix,
     _libraryVisitsPrefix,
+    _pkmProcessingPrefix,
   ];
 
   /// With no account ID, every account-scoped preference is excluded.
@@ -357,9 +373,8 @@ class UserStorage {
   /// install, so restoring an old "already prompted" marker could prevent the
   /// app from explaining the permission on the new device.
   static bool isDeviceLocalPreferenceKey(String key) {
-    return key.startsWith(
-      _keyMemexAgentNotificationPermissionPromptedPrefix,
-    );
+    return key.startsWith(_pkmProcessingPrefix) ||
+        key.startsWith(_keyMemexAgentNotificationPermissionPromptedPrefix);
   }
 
   static Future<String?> getLatestSuperAgentHomeSessionId() async {

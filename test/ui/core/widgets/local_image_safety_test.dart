@@ -20,6 +20,8 @@ import 'package:memex/ui/timeline/widgets/timeline/asset_header_gallery.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import '../../../helpers/workspace_test_paths.dart';
+
 class _GalleryPaths extends PathProviderPlatform {
   _GalleryPaths(this.temp);
   final Directory temp;
@@ -39,11 +41,7 @@ void main() {
     addTearDown(() => PathProviderPlatform.instance = previous);
   });
 
-  tearDown(() {
-    if (tempDir.existsSync()) {
-      tempDir.deleteSync(recursive: true);
-    }
-  });
+  tearDown(() => deleteWorkspaceTestRoot(tempDir));
 
   testWidgets(
     'shows a placeholder when a long PNG has no decodable pixels',
@@ -358,6 +356,11 @@ void main() {
     final displayed = tester.widget<Image>(find.byType(Image)).image;
     inspection.complete((1000, 13000));
     await _pumpUntil(tester, () => oldFinished);
+    // Finish the new image's file read on the widget clock before teardown.
+    // An Image widget can exist before it has decoded its first frame.
+    await _pumpUntil(tester, () => tester
+        .widgetList<RawImage>(find.byType(RawImage))
+        .any((image) => image.image != null));
     expect(find.byIcon(Icons.image_not_supported_outlined), findsNothing);
     expect(tester.widget<Image>(find.byType(Image)).image, displayed);
     await tester.pumpWidget(const SizedBox.shrink());

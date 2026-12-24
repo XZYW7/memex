@@ -1,5 +1,15 @@
 import 'package:path/path.dart' as path;
 
+/// Agent tools exchange workspace paths with forward slashes on every host.
+/// Keep native paths for permission checks and filesystem operations.
+String displayWorkspacePath(String filePath, String? workingDirectory) {
+  if (workingDirectory == null) return filePath;
+  if (path.equals(workingDirectory, filePath)) return '/';
+  if (!path.isWithin(workingDirectory, filePath)) return filePath;
+  final relative = path.relative(filePath, from: workingDirectory);
+  return '/${relative.replaceAll(path.separator, '/')}';
+}
+
 /// Add line numbers to text (cat -n style).
 /// [startLine] 1-based. Returns text with line numbers.
 String addLineNumbers(String content, {int startLine = 1}) {

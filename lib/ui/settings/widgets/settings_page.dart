@@ -4,6 +4,8 @@ import 'package:memex/l10n/notion_diary_labels.dart';
 import 'package:memex/ui/diary/widgets/diary_editor_screen.dart';
 import 'package:memex/ui/settings/view_models/notion_diary_viewmodel.dart';
 import 'package:memex/ui/settings/widgets/notion_diary_screen.dart';
+import 'package:memex/ui/settings/view_models/pkm_processing_viewmodel.dart';
+import 'package:memex/ui/settings/widgets/pkm_processing_screen.dart';
 import 'package:memex/ui/settings/widgets/diary_audit_screen.dart';
 import 'package:memex/ui/settings/view_models/diary_audit_viewmodel.dart';
 import 'package:memex/ui/settings/widgets/peer_sync_screen.dart';
@@ -451,6 +453,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   }
                 },
               ),
+            ),
+            const SizedBox(height: 8),
+            PkmProcessingSettingsTile(
+              createViewModel: () =>
+                  PkmProcessingViewModel(router: MemexRouter()),
             ),
             const SizedBox(height: 8),
           ],

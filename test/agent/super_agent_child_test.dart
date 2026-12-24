@@ -20,6 +20,8 @@ import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/workspace_test_paths.dart';
+
 /// Phase 2: the generic SuperAgent child-worker runtime. These tests cover the
 /// deterministic wiring (tool profile → base tools) and the run → structured
 /// result extraction path, using a scripted LLM client (no live model).
@@ -43,10 +45,8 @@ void main() {
     });
 
     tearDown(() async {
-      if (await tempRoot.exists()) {
-        await tempRoot.delete(recursive: true);
-      }
       await db.close();
+      await deleteWorkspaceTestRoot(tempRoot);
     });
 
     SuperAgentChildConfig cfg(ChildToolProfile profile) =>

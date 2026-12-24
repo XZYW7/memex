@@ -143,6 +143,24 @@ class NotionDiaryService {
   Future<DiaryStatus> status(String uid) async =>
       (await _load(uid))?.status ?? const DiaryStatus();
 
+  /// Keep encrypted material on device until knowledge processing is enabled.
+  /// A refresh publishes the current, permission-checked catalogue on completion.
+  Future<List<DiaryEntry>> processingSnapshot(String uid) async {
+    final s = await _load(uid);
+    if (s == null) return const [];
+    await _guard(s);
+    if (s.status.busy || s.error != null && s.error != 'large') return const [];
+    return List.unmodifiable(s.entries.values);
+  }
+
+  bool containsSource(String uid, DiaryEntry entry) {
+    final s = _session;
+    return s != null &&
+        s.uid == uid &&
+        s.entries[entry.page.id] == entry &&
+        (s.error == null || s.error == 'large');
+  }
+
   /// Local snapshot only. This action never starts a refresh or calls an LLM.
   Future<DiaryAudit> audit(String uid, bool Function() cancelled) async {
     final session = await _load(uid);

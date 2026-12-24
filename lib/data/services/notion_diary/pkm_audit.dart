@@ -3,14 +3,20 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:memex/data/services/file_system_service.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
 
 class PkmAuditItem {
   final String path;
-  final int sourceCount, legacyCount;
+  // Total unique references across the card and direct Notion namespaces.
+  final int sourceCount, legacyCount, directCount;
   final String? duplicateOf;
 
   const PkmAuditItem(
-      this.path, this.sourceCount, this.legacyCount, this.duplicateOf);
+      this.path, this.sourceCount, this.legacyCount, this.duplicateOf,
+      {this.directCount = 0});
+
+  int get diaryCount => legacyCount + directCount;
+  int get otherCount => sourceCount - diaryCount;
 }
 
 class PkmAudit {
@@ -56,14 +62,15 @@ class PkmAudit {
       try {
         final text = await fs.readLibraryMarkdown(uid, path);
         if (cancelled?.call() == true) break;
-        final (digest, ids) = text.length >= 16384
+        final (digest, ids, direct) = text.length >= 16384
             ? await compute(_inspect, text, debugLabel: 'PKM audit')
             : _inspect(text);
         if (cancelled?.call() == true) break;
         final duplicateOf = digest == null ? null : firstByDigest[digest];
         if (digest != null) firstByDigest[digest] ??= path;
-        items.add(PkmAuditItem(path, ids.length,
-            ids.where(legacyIds.contains).length, duplicateOf));
+        items.add(PkmAuditItem(path, ids.length + direct,
+            ids.where(legacyIds.contains).length, duplicateOf,
+            directCount: direct));
       } catch (_) {
         failed++;
       }
@@ -86,10 +93,11 @@ final _explicit = RegExp(
     r'''(?:\bfact[_-]?ids?["']?\s*[:：=]|[(<]fact:(?://)?)\s*[\["'\x60]*([\w./%#\\-]+?)(?=-->|[^\w./%#\\-]|$)''',
     caseSensitive: false);
 
-(String?, Set<String>) _inspect(String text) {
-  if (text.trim().isEmpty) return (null, <String>{});
+(String?, Set<String>, int) _inspect(String text) {
+  if (text.trim().isEmpty) return (null, <String>{}, 0);
   final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   final digest = sha256.convert(utf8.encode(normalized)).toString();
+  final direct = pkmDiarySources(normalized);
   final ids = _dated.allMatches(text).map(_factId).toSet();
   for (final marker in _explicit.allMatches(text)) {
     final id = marker[1]!.replaceAll(RegExp('%2[fF]'), '/');
@@ -100,5 +108,5 @@ final _explicit = RegExp(
       ids.add(id);
     }
   }
-  return (digest, ids);
+  return (digest, ids, direct.length);
 }

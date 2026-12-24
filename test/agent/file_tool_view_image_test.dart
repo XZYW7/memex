@@ -238,6 +238,17 @@ void main() {
       expect(output, isNot(contains(tempDir.path)));
       expect(output, contains('project plan'));
     });
+
+    test('virtual absolute globs return portable workspace paths', () async {
+      final file = File('${tempDir.path}/PKM/Areas/Study/notes.md');
+      await file.create(recursive: true);
+      await file.writeAsString('research');
+      final result = await Function.apply(
+        factory.buildGlobTool().executable!,
+        ['/PKM/Areas/**/*.md', '/PKM/Areas'],
+      ) as String;
+      expect(result, '/PKM/Areas/Study/notes.md');
+    });
   });
 }
 

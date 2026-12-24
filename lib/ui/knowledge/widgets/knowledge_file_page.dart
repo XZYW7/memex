@@ -19,6 +19,7 @@ import 'package:memex/utils/toast_helper.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:path/path.dart' as path;
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 final _logger = getLogger('KnowledgeFilePage');
 
@@ -222,6 +223,10 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
                       if (href != null && href.startsWith('fact:')) {
                         final id = href.substring(5);
                         _scrollToCardOrOpen(id);
+                      } else if (href != null &&
+                          RegExp(r'^https://www\.notion\.so/[0-9a-f]{32}$')
+                              .hasMatch(href)) {
+                        unawaited(_openDiary(href));
                       }
                     },
                   ),
@@ -402,6 +407,25 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
           },
         ),
       ],
+    );
+  }
+
+  Future<void> _openDiary(String url) async {
+    try {
+      if (await launchUrl(Uri.parse(url),
+          mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (_) {
+      // A device without a URL handler can still copy the source link.
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Notion'),
+        content: SelectableText(url),
+      ),
     );
   }
 

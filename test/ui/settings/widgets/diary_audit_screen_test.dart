@@ -56,6 +56,47 @@ void main() {
   });
 
   testWidgets(
+      'direct citations are grouped with diary cards and counted separately',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'language': 'zh'});
+    await UserStorage.initL10n();
+    final router = _Router();
+    final vm = DiaryAuditViewModel(router: router);
+    addTearDown(vm.dispose);
+    await tester.pumpWidget(MaterialApp(home: DiaryAuditScreen(viewModel: vm)));
+    router.delayed.complete(const Ok(DiaryAudit(
+        0,
+        0,
+        [],
+        PkmAudit([
+          PkmAuditItem('direct.md', 1, 0, null, directCount: 1),
+          PkmAuditItem('both.md', 3, 1, null, directCount: 2),
+          PkmAuditItem('mixed.md', 2, 0, null, directCount: 1),
+          PkmAuditItem('copy.md', 2, 0, 'mixed.md', directCount: 1),
+        ], 0))));
+    await tester.pumpAndSettle();
+    expect(vm.rows[AuditGroup.imported], hasLength(2));
+    expect(vm.rows[AuditGroup.mixed], hasLength(1));
+    expect(vm.rows[AuditGroup.duplicates], hasLength(1));
+    expect(vm.rows[AuditGroup.unlinked], isNull);
+    expect(vm.rows[AuditGroup.other], isNull);
+    final group = find.byKey(const ValueKey(AuditGroup.imported));
+    await tester.scrollUntilVisible(group, 160);
+    await tester.ensureVisible(group);
+    await tester.pumpAndSettle();
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(find.text('只找到日记引用'), findsOneWidget);
+    expect(find.text('direct.md'), findsOneWidget);
+    expect(find.text('both.md'), findsOneWidget);
+    expect(
+        find.textContaining('Notion 日记 2 · 已核对旧日记卡 1 · 其他 0'), findsOneWidget);
+    expect(find.text('mixed.md'), findsNothing);
+    expect(find.text('copy.md'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'small-screen groups are exclusive, duplicate paths open as a pair, copy is anonymous',
       (tester) async {
     SharedPreferences.setMockInitialValues({'language': 'zh'});

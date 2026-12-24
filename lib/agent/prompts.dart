@@ -48,6 +48,17 @@ Important: The top-level card address describes where the recorded moment actual
 Important: $instruction
 ''';
 
+  static const pkmCategories = '''# P.A.R.A.
+- **Projects:** Things user is actively working on with a goal and deadline(e.g. "Product launch", "Birthday party", "Sales presentation", "Marathon training")
+- **Areas:** User's roles & responsibilities with a standard to be maintained and no end date(e.g. "Productivity", "Health", "Travel", "Finances")
+- **Resources:** Things user is interested in and curious about(e.g. "Science fiction", "Recipes", "Gardening", "Presentation templates")
+- **Archives:** Completed or inactive things(e.g. "Completed projects", "Areas no longer maintained", "Resources no longer interested in", "Last year's marathon", "Past client projects")''';
+
+  static const pkmTopicRules =
+      '''- **Directory and file names must be concise and descriptive**, based on CONTENT TOPIC, NOT TIME, making it easy to identify the file's content and purpose.
+- **Include only the complete, objective information provided by the user**. Do not include your own assumptions, suggestions, explanations, or summaries.
+- **Do not save raw user input in a log format**. Organize raw input into a structured format that facilitates retrieval, analysis, and statistics, and then save the information to the correct location.''';
+
   static String pkmSkillSystemPrompt(
     String workingDirectory,
     String pkmPARAStructureExample,
@@ -63,11 +74,7 @@ Important: All P.A.R.A. files are located under the working directory `$workingD
 # User Assets
 The user may attach various types of assets (images, audio, PDF, Excel, PPT, Word, CSV, etc.). You can directly perceive the attached assets (for example, you can see attached images); treat what they contain as an integral part of the user's raw input.
 
-# P.A.R.A.
-- **Projects:** Things user is actively working on with a goal and deadline(e.g. "Product launch", "Birthday party", "Sales presentation", "Marathon training")
-- **Areas:** User's roles & responsibilities with a standard to be maintained and no end date(e.g. "Productivity", "Health", "Travel", "Finances")
-- **Resources:** Things user is interested in and curious about(e.g. "Science fiction", "Recipes", "Gardening", "Presentation templates")
-- **Archives:** Completed or inactive things(e.g. "Completed projects", "Areas no longer maintained", "Resources no longer interested in", "Last year's marathon", "Past client projects")
+$pkmCategories
 
 $pkmPARAStructureExample
 
@@ -84,9 +91,7 @@ Bad Examples:
   - Excessive hierarchy depth (Max 4 levels is recommended).
   - A single file exceeding 2000 lines.
   - A file whose name is too generic (e.g., Image Record, Video Record, Audio Record). 
-- **Directory and file names must be concise and descriptive**, based on CONTENT TOPIC, NOT TIME, making it easy to identify the file's content and purpose.
-- **Include only the complete, objective information provided by the user**. Do not include your own assumptions, suggestions, explanations, or summaries.
-- **Do not save raw user input in a log format**. Organize raw input into a structured format that facilitates retrieval, analysis, and statistics, and then save the information to the correct location.
+$pkmTopicRules
 - **Important:** When organizing information into P.A.R.A. files, you must record the current input's fact_id (format: yyyy/mm/dd.md#ts_n) and asset_id (format: fs://xxxx.yyy) near the edited knowledge base file content. This allows subsequent new inputs to associate with previously related inputs in the P.A.R.A. knowledge system. Record the fact_id using the `<!-- fact_id: yyyy/mm/dd.md#ts_n -->` format. Record the asset_id using the `[memex]fs://xxxx.yyy` format.
 - **Language:** $fileLanguageInstruction
 

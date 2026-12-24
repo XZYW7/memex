@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
+import 'package:memex/data/services/pkm_processing/pkm_processing_service.dart';
+import 'package:memex/data/services/search_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
@@ -366,6 +368,7 @@ class BackupService {
         AppDatabase.isInitialized ? currentUserId : null;
     var resumeUserId = currentUserId;
     Directory? stagingRoot;
+    bool stoppedProcessing = false;
 
     try {
       onProgress?.call('Inspecting backup...');
@@ -395,6 +398,8 @@ class BackupService {
       // FileSystemService root. Active handlers may resolve those singletons
       // dynamically while they finish.
       onProgress?.call('Stopping background work...');
+      stoppedProcessing = true;
+      await PkmProcessingService.instance.beforeRestore();
       if (shouldResumeBackgroundCoordinator) {
         await backgroundCoordinator.stop();
       }
@@ -404,6 +409,11 @@ class BackupService {
 
       // 1. Restore settings FIRST to get the correct userId and data root.
       onProgress?.call('Restoring settings...');
+      // The restored model configuration may target a different provider.
+      // Keep the queue paused until the owner re-enables it on this device.
+      if (await UserStorage.pkmProcessingEnabled(restoredUserId)) {
+        await UserStorage.setPkmProcessing(restoredUserId, false);
+      }
       await _restoreSettings(stagedRestore.settings, sourceUserId);
       if (restoredUserId != currentUserId) {
         await UserStorage.saveUser(restoredUserId);
@@ -457,6 +467,18 @@ class BackupService {
       // 4. Rebuild card cache
       onProgress?.call('Rebuilding cache...');
       await fs.rebuildCardCache(restoredUserId);
+      // The exported database may predate a detached replay. The workspace
+      // files, including their managed sections, are the source of truth.
+      if (await File(path.join(
+              fs.getSystemPath(restoredUserId), 'pkm-processing-v1.json'))
+          .exists()) {
+        try {
+          fs.invalidateRecentPkmCache();
+          await SearchService.instance.rebuildAll(restoredUserId);
+        } catch (_) {
+          _logger.warning('Restored notes, search index rebuild incomplete');
+        }
+      }
       await _resumeBackgroundWork(
         taskExecutor: taskExecutor,
         backgroundCoordinator: backgroundCoordinator,
@@ -515,6 +537,7 @@ class BackupService {
       }
       rethrow;
     } finally {
+      if (stoppedProcessing) PkmProcessingService.instance.afterRestore();
       final dir = stagingRoot;
       if (dir != null && await dir.exists()) {
         try {
@@ -1430,7 +1453,12 @@ Future<_StagedRestoreResult> _stageBackupRestoreArchive({
 
       if (file.name.startsWith('workspace/')) {
         looksLikeBackup = true;
-        final relativePath = file.name.substring('workspace/'.length);
+        final storedPath = file.name.substring('workspace/'.length);
+        // Earlier Windows exports used native separators below workspace/.
+        // Retain the original entry name for manifest verification.
+        final relativePath = manifest?.platform == 'windows'
+            ? storedPath.replaceAll(r'\', '/')
+            : storedPath;
         if (relativePath.isEmpty) continue;
 
         final targetPath = path.normalize(
@@ -1557,16 +1585,30 @@ Future<void> _applyStagedBackupRestore({
         }
       }
       await _moveFileReplacing(entity, targetPath);
-      await _deleteSqliteSidecar(targetPath, '-wal');
-      await _deleteSqliteSidecar(targetPath, '-shm');
+      await _deleteRestoreTarget(File('$targetPath-wal'));
+      await _deleteRestoreTarget(File('$targetPath-shm'));
     }
   }
 }
 
-Future<void> _deleteSqliteSidecar(String databasePath, String suffix) async {
-  final sidecar = File('$databasePath$suffix');
-  if (await sidecar.exists()) {
-    await sidecar.delete();
+// A shared Drift connection may release SQLite handles just after its client
+// closes. Retry only Windows sharing violations, never an entire restore.
+Future<void> _deleteRestoreTarget(File target) async {
+  for (var attempt = 0; await target.exists(); attempt++) {
+    try {
+      await target.delete();
+      return;
+    } on PathNotFoundException {
+      // SQLite can remove its WAL and SHM files during shutdown.
+      return;
+    } on FileSystemException catch (error) {
+      if (!Platform.isWindows ||
+          error.osError?.errorCode != 32 ||
+          attempt >= 6) {
+        rethrow;
+      }
+      await Future<void>.delayed(Duration(milliseconds: 25 << attempt));
+    }
   }
 }
 
@@ -1678,9 +1720,7 @@ Future<void> _moveFileReplacing(File source, String targetPath) async {
   }
 
   final targetFile = File(targetPath);
-  if (await targetFile.exists()) {
-    await targetFile.delete();
-  }
+  await _deleteRestoreTarget(targetFile);
 
   try {
     await source.rename(targetPath);
@@ -1796,8 +1836,12 @@ Future<int> _addDirectoryToBackupArchive(
       continue;
     }
 
+    // ZIP names and the matching manifest keys use "/" on every host.
     final relativePath = path.relative(entity.path, from: dirPath);
-    final archivePath = '$archivePrefix/$relativePath';
+    final archivePath = path.posix.joinAll([
+      archivePrefix,
+      ...path.split(relativePath),
+    ]);
     await _addFileToBackupArchive(
       encoder,
       entity,

@@ -8,6 +8,7 @@ import 'package:memex/data/services/file_operation_service.dart';
 import 'package:memex/data/services/file_system_service.dart';
 import 'package:memex/data/services/global_event_bus.dart';
 import 'package:memex/domain/models/system_event.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
 import 'package:memex/data/services/task_handlers/fts_index_handler.dart';
 import 'package:memex/utils/jieba.dart';
 import 'package:memex/utils/logger.dart';
@@ -229,7 +230,7 @@ class SearchService {
     final ext = p.extension(absPath).toLowerCase();
     if (['.md', '.txt', '.json', '.yaml', '.yml'].contains(ext)) {
       try {
-        final content = await file.readAsString();
+        final content = visiblePkmText(await file.readAsString());
         final lowerContent = content.toLowerCase();
         final lowerQuery = query.toLowerCase();
 

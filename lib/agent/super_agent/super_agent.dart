@@ -17,6 +17,7 @@ import 'package:memex/agent/common_tools.dart';
 import 'package:memex/agent/state_util.dart';
 import 'package:memex/agent/super_agent/diary_recall_hook.dart';
 import 'package:memex/agent/super_agent/prompts.dart';
+import 'package:memex/utils/user_storage.dart';
 import 'package:memex/agent/super_agent/subagent/delegate_subagent_tool.dart';
 import 'package:memex/agent/super_agent/super_agent_harness.dart';
 import 'package:memex/agent/super_agent/super_agent_loop_detector.dart';
@@ -133,6 +134,7 @@ class SuperAgent {
       workingDirectory: workingDirectory,
     );
 
+    final pkmQueued = !quickQuery && await UserStorage.usesPkmQueue(userId);
     final allTools = [
       fileToolFactory.buildLSTool(),
       fileToolFactory.buildGlobTool(),
@@ -152,7 +154,7 @@ class SuperAgent {
       // by a fixed agent_type preset. The model runs several in parallel by
       // emitting multiple calls in one turn. Not in
       // _readOnlyToolNames, so the Quick Query whitelist filter below drops it.
-      buildDelegateToSubagentTool(),
+      buildDelegateToSubagentTool(pkmQueued: pkmQueued),
     ];
 
     // Filter tools in Quick Query mode — only keep read-only tools
@@ -220,7 +222,7 @@ class SuperAgent {
       await saveAgentState(state);
     }
 
-    final systemPrompts = [superAgentSystemPrompt];
+    final systemPrompts = [capturePrompt(pkmQueued: pkmQueued)];
     if (readOnlyMemoryPrompt != null) {
       systemPrompts.add(readOnlyMemoryPrompt);
     }

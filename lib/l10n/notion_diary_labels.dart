@@ -36,8 +36,8 @@ extension NotionDiaryLabels on AppLocalizations {
       ? '只查署名「七」的日记，写入前会单独确认'
       : 'Only entries signed 七. Shared saves require confirmation.';
   String get diaryPrivacy => _zh
-      ? '日记在本机加密缓存，不会写入时间线卡片。你问到相关内容时，匹配的日记片段会发给当前聊天模型。'
-      : 'Entries are cached encrypted on this device without creating timeline cards. When you ask a related question, matching excerpts are sent to your chat model.';
+      ? '日记在本机加密缓存，不会写入时间线卡片。提问时，相关片段会发给聊天模型。开启知识库自动整理后，新增和修改的日记正文也会发给模型，整理结果存入本机知识库。'
+      : 'Entries are cached encrypted on this device without creating timeline cards. Related excerpts are sent to your chat model when you ask. Auto-organization also sends new or edited entries to the model and saves the results in your local notes.';
   String get diaryConnect => _zh ? '连接并自动更新' : 'Connect and auto-update';
   String get diaryReconnect => _zh ? '重新连接' : 'Reconnect';
   String get diaryReplace => _zh
@@ -45,8 +45,8 @@ extension NotionDiaryLabels on AppLocalizations {
       : 'Enter the secret again. Saving replaces the connection on this device and rebuilds its cache.';
   String get diaryDisconnect => _zh ? '断开连接' : 'Disconnect';
   String get diaryConfirmDisconnect => _zh
-      ? '这会清除本机的连接密钥和日记缓存。未提交的本机草稿、Notion 原文、已导入的卡片和聊天记录会保留。'
-      : 'This removes the secret and cached entries from this device. Unsent local drafts, Notion pages, imported cards and chat history will stay intact.';
+      ? '这会清除本机的连接密钥和日记缓存。未提交的本机草稿、Notion 原文、知识库文章、已导入的卡片和聊天记录会保留。'
+      : 'This removes the secret and cached entries from this device. Unsent local drafts, Notion pages, knowledge notes, imported cards and chat history will stay intact.';
   String get diaryUpdating => _zh ? '正在更新日记' : 'Updating entries';
   String get diaryAuto => _zh ? '已开启自动更新' : 'Auto-update enabled';
   String get diaryNeedsAttention => _zh ? '请检查日记连接' : 'Check your connection';

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:memex/data/services/search/query_matcher.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
 
 /// DAO for full-text search using SQLite FTS5.
 ///
@@ -163,7 +164,7 @@ class SearchDao {
       [
         filePath,
         await tokenizeForIndex(fileName),
-        await tokenizeForIndex(content)
+        await tokenizeForIndex(visiblePkmText(content))
       ],
     );
   }

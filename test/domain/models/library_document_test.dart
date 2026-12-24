@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/domain/models/library_document.dart';
 
 void main() {
+  test('diary citations count in highlights without requiring timeline cards',
+      () {
+    String marker(String id) =>
+        "<!-- memex-pkm:v1 notion:$id ${'a' * 64} ${'b' * 64} -->";
+    final first = marker('1' * 32);
+    final second = marker('2' * 32);
+    final diary = LibraryDocument.fromMarkdown('Areas/Study/Notes.md',
+            'Findings\r\n$first\r\n$second\r\n$first\r\n', 1)
+        .withSourceTopics({}, [], 0);
+    final link = LibraryDocument.fromMarkdown('Areas/Work/Plans.md',
+        "Findings [link](https://www.notion.so/${'3' * 32})", 2);
+    expect(diary.sources, isEmpty);
+    expect(diary.diarySources, hasLength(2));
+    expect(link.diarySources, isEmpty);
+    expect(LibraryDocument.highlights([link, diary], [], []).first, diary);
+    expect(LibraryFolder.frequent([link, diary], []).first.name, 'Study');
+  });
+
   test(
       'ranks pinned and actionable documents, hides dismissed paths and caps at three',
       () {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:memex/data/repositories/memex_router.dart';
@@ -88,6 +89,39 @@ void main() {
         findsNothing);
     expect(router.batches, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hides processing markers and opens only canonical diary URLs',
+      (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    const id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const url = 'https://www.notion.so/$id';
+    final calls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    router.text = '<!-- memex-pkm:v1 notion:$id $id$id $id$id -->\n'
+        'Example\n\n[2026-01-02]($url) · Notion\n<!-- /memex-pkm:v1 -->';
+    await open(tester);
+    final markdown = tester.widget<MarkdownSliver>(find.byType(MarkdownSliver));
+    expect(markdown.data, isNot(contains('memex-pkm')));
+    expect(markdown.data, contains('[2026-01-02]($url)'));
+    for (final link in [
+      'https://www.notion.so.example.org/$id',
+      '$url?x=1',
+      'file:///tmp/example',
+      'javascript:void(0)'
+    ]) {
+      markdown.onTapLink!('2026-01-02', link, '');
+    }
+    expect(calls, isEmpty);
+    markdown.onTapLink!('2026-01-02', url, '');
+    await tester.pump();
+    expect(calls, [url]);
+    expect(router.batches, isEmpty);
   });
 
   testWidgets('short files keep selection, styles, download and source links',

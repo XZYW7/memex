@@ -380,6 +380,13 @@ class NotionReader implements DiaryReader, DiaryWriter {
         (parts.last.isEmpty ? 0 : digits.indexOf(parts.last));
   }
 
+  static bool acceptsPage(DiaryPage page) {
+    final day = DateTime.tryParse(page.date);
+    return day != null &&
+        RegExp(r'^[0-9a-f]{32}$').hasMatch(page.id) &&
+        _diaryDate(page.title, page.shared, day.year, day.month) == page.date;
+  }
+
   static String? _diaryDate(String title, bool shared, int? year, int? month) {
     if (title.contains('檬')) return null;
     if (shared && !_prefix.hasMatch(title) && !_suffix.hasMatch(title)) {

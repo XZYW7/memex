@@ -43,6 +43,61 @@ void main() {
   const legacy = '2024/03/09.md#ts_73829419232';
   const missing = '2024/03/09.md#ts_4';
 
+  test('direct diary references are distinct from verified and other cards',
+      () async {
+    final page = 'a' * 32, second = 'b' * 32, hash = '0' * 64;
+    String section(String id, String revision) =>
+        '<!-- memex-pkm:v1 notion:$id $revision $hash -->\n'
+        'Edited text\n\n[2026-01-02](https://www.notion.so/$id) · Notion\n'
+        '<!-- /memex-pkm:v1 -->';
+    final direct = section(page, hash);
+    final other = section(second, hash);
+    final repeated = section(page, '1' * 64);
+    final mixed = '$direct\n$other\n$repeated\n'
+        '<!-- fact_id: $legacy -->\n<!-- fact_id: $missing -->';
+    final fs = _Files({
+      'a.md': direct,
+      'b.md': '$direct\n<!-- fact_id: $legacy -->',
+      'c.md': mixed,
+      'd.md': mixed.replaceAll('\n', '\r\n'),
+    });
+    final result = await PkmAudit.scanWith(fs, 'fake', {legacy, page});
+    expect(result.failed, 0);
+    expect(
+        result.items.map((row) => (
+              row.sourceCount,
+              row.directCount,
+              row.legacyCount,
+              row.otherCount
+            )),
+        [
+          (1, 1, 0, 0),
+          (2, 1, 1, 0),
+          (4, 2, 1, 1),
+          (4, 2, 1, 1),
+        ]);
+    expect(result.items.last.duplicateOf, 'c.md');
+  });
+
+  test('links, incomplete headers and other versions do not imply a diary',
+      () async {
+    final id = 'b' * 32, hash = 'a' * 64;
+    final fs = _Files({
+      'manual.md': '''
+[2026-01-02](https://www.notion.so/$id)
+notion:$id
+<!-- memex-pkm:v1 notion:$id -->
+<!-- memex-pkm:v1 notion:$id $hash short -->
+<!-- memex-pkm:v1 notion:bad $hash $hash -->
+<!-- memex-pkm:v2 notion:$id $hash $hash -->
+Quoted <!-- memex-pkm:v1 notion:$id $hash $hash -->
+''',
+    });
+    final result = await PkmAudit.scanWith(fs, 'fake', {});
+    expect(result.items.single.sourceCount, 0);
+    expect(result.items.single.directCount, 0);
+  });
+
   test('counts every distinct source even without a backing card', () async {
     final fs = _Files({
       'Projects/mixed.md': '''

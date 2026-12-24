@@ -239,7 +239,12 @@ class _AppLockSettingsPageState extends State<AppLockSettingsPage> {
           ),
         ],
       ),
-      child: child,
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
     );
   }
 }

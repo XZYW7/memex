@@ -10,6 +10,8 @@ import 'package:memex/data/services/agent_image_attachment.dart';
 import 'package:memex/data/services/asset_safety_service.dart';
 import 'package:memex/data/services/api_exception.dart';
 import 'package:memex/data/services/file_operation_service.dart';
+import 'package:memex/data/services/file_operation_utils.dart'
+    show displayWorkspacePath;
 import 'package:memex/data/services/file_system_service.dart';
 import 'package:memex/data/services/image_exif_context.dart';
 import 'package:path/path.dart' as p;
@@ -184,13 +186,8 @@ class FileToolFactory {
     );
   }
 
-  String _displayPath(String absolutePath) {
-    if (absolutePath.startsWith(workingDirectory)) {
-      final relative = p.relative(absolutePath, from: workingDirectory);
-      return relative == '.' ? '/' : '/$relative';
-    }
-    return absolutePath;
-  }
+  String _displayPath(String absolutePath) =>
+      displayWorkspacePath(absolutePath, workingDirectory);
 
   Tool buildReadTool() {
     return Tool(

@@ -9,6 +9,7 @@ import 'package:memex/data/services/transcription_isolate.dart';
 import 'package:memex/data/services/whisper_service.dart';
 import 'package:memex/domain/models/local_speech.dart';
 import 'package:memex/domain/models/vocal_tone.dart';
+import 'package:path/path.dart' as p;
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,7 +54,7 @@ void main() {
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('whisper-test-');
-    model = Directory('${root.path}/${WhisperTinyPackage.dirName}');
+    model = Directory(p.join(root.path, WhisperTinyPackage.dirName));
     final previous = PathProviderPlatform.instance;
     PathProviderPlatform.instance = _AppDirs(root);
     SharedPreferences.setMockInitialValues({

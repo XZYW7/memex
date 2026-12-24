@@ -53,13 +53,26 @@ void main() {
   });
 
   tearDown(() async {
+    await AppDatabase.closeCurrent();
     _clearPathProviderChannelMock();
     _clearBackupStorageChannelMock();
     PathProviderPlatform.instance = originalPathProvider;
-    try {
-      await tempDir.delete(recursive: true);
-    } on PathNotFoundException {
-      // Some restore paths can remove the fake temp root before tearDown runs.
+    // Drift's shared database isolate may still be releasing SQLite handles.
+    for (var attempt = 0;; attempt++) {
+      try {
+        await tempDir.delete(recursive: true);
+        break;
+      } on PathNotFoundException {
+        // Some restore paths can remove the fake temp root before tearDown runs.
+        break;
+      } on FileSystemException catch (error) {
+        if (!Platform.isWindows ||
+            error.osError?.errorCode != 32 ||
+            attempt >= 6) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 25 << attempt));
+      }
     }
   });
 
@@ -121,6 +134,21 @@ void main() {
 
     expect(manifestJson['formatVersion'], 1);
     expect(manifestJson['entries'], isNotEmpty);
+    expect(
+      (manifestJson['entries'] as List).map((entry) => entry['path']),
+      contains('workspace/Cards/card.md'),
+    );
+  });
+
+  test('a restore pauses a previously enabled local PKM queue', () async {
+    const uid = 'backup-service-user';
+    await UserStorage.setPkmProcessing(uid, true);
+    final snapshot = await BackupService.createBackup(
+      outputDirectory: p.join(tempDir.path, 'Snapshots'),
+    );
+    expect(await BackupService.restoreBackup(snapshot), isTrue);
+    expect(await UserStorage.usesPkmQueue(uid), isTrue);
+    expect(await UserStorage.pkmProcessingEnabled(uid), isFalse);
   });
 
   test('createBackup excludes device-local notification prompt state',
@@ -637,6 +665,29 @@ void main() {
     expect(await stalePreview.exists(), isFalse);
   });
 
+  test('restore verifies and unpacks legacy Windows workspace names', () async {
+    const name = r'workspace/Cards\legacy.md';
+    final content = utf8.encode('old Windows backup');
+    final manifest = utf8.encode(jsonEncode({
+      'formatVersion': 1,
+      'platform': 'windows',
+      'entries': [
+        {'path': name, 'sha256': sha256.convert(content).toString()},
+      ],
+    }));
+    final archive = Archive()
+      ..addFile(ArchiveFile(name, content.length, content))
+      ..addFile(ArchiveFile('manifest.json', manifest.length, manifest));
+    final backupPath = p.join(tempDir.path, 'windows.memex');
+    await File(backupPath).writeAsBytes(ZipEncoder().encode(archive));
+
+    expect(await BackupService.restoreBackup(backupPath), isTrue);
+    final workspace =
+        FileSystemService.instance.getWorkspacePath('backup-service-user');
+    final restored = File(p.join(workspace, 'Cards', 'legacy.md'));
+    expect(await restored.readAsBytes(), content);
+  });
+
   test('restore without an account ID skips device-local and scoped settings',
       () async {
     const owner = 'backup-service-user';
@@ -767,10 +818,30 @@ void main() {
     final workspace = Directory(
       FileSystemService.instance.getWorkspacePath('backup-service-user'),
     );
-    final externalFile = File(p.join(tempDir.path, 'outside.txt'));
+    final outside = await Directory(p.join(tempDir.path, 'outside')).create();
+    final externalFile = File(p.join(outside.path, 'outside.txt'));
     await externalFile.writeAsString('outside');
     final staleLink = Link(p.join(workspace.path, 'Cards', 'outside-link'));
-    await staleLink.create(externalFile.path);
+    try {
+      await staleLink.create(externalFile.path);
+    } on FileSystemException catch (error) {
+      if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+      // A directory junction exercises link removal on Windows hosts where
+      // creating a file symlink requires Developer Mode or administrator rights.
+      final junction = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'New-Item -ItemType Junction -Path $env:MEMEX_LINK -Target $env:MEMEX_TARGET -ErrorAction Stop',
+      ], environment: {
+        'MEMEX_LINK': staleLink.path,
+        'MEMEX_TARGET': outside.path,
+      });
+      expect(junction.exitCode, 0, reason: junction.stderr.toString());
+      expect(await FileSystemEntity.isLink(staleLink.path), isTrue);
+      expect(await File(p.join(staleLink.path, 'outside.txt')).readAsString(),
+          'outside');
+    }
 
     try {
       await BackupService.restoreBackup(backupPath);

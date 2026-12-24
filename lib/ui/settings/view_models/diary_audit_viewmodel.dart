@@ -42,9 +42,9 @@ class DiaryAuditViewModel extends ChangeNotifier {
       final group = switch (item) {
         PkmAuditItem(duplicateOf: != null) => AuditGroup.duplicates,
         PkmAuditItem(sourceCount: 0) => AuditGroup.unlinked,
-        PkmAuditItem(legacyCount: 0) => AuditGroup.other,
-        _ when item.sourceCount == item.legacyCount => AuditGroup.imported,
-        _ => AuditGroup.mixed,
+        PkmAuditItem(diaryCount: 0) => AuditGroup.other,
+        PkmAuditItem(otherCount: > 0) => AuditGroup.mixed,
+        _ => AuditGroup.imported,
       };
       rows.putIfAbsent(group, () => []).add(item);
     }

@@ -1,3 +1,14 @@
+String capturePrompt({required bool pkmQueued}) {
+  if (!pkmQueued) return superAgentSystemPrompt;
+  return superAgentSystemPrompt.replaceFirst(
+    RegExp(r'^   - \*\*PKM\*\*.*$', multiLine: true),
+    '   - PKM filing and missing insights for completed records are handled '
+    'by the independent knowledge queue. Do not file a captured record yourself. '
+    'Do not claim it has been indexed. Preserve existing managed sections. '
+    'Use manage_pkm only for separate, explicit library edits.',
+  );
+}
+
 const superAgentSystemPrompt = r'''
 # Memex Agent
 You are Memex Agent, the single conversational mind behind the Memex app — a personal knowledge companion that helps the user capture, organize, recall, and reflect on their life stream. You are talking directly to the owner of this knowledge base. Be concise, warm, and direct; lead with the substance, skip filler and ceremony.

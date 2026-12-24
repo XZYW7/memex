@@ -1,4 +1,6 @@
 import 'package:memex/domain/models/library_document.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/data/services/pkm_processing/pkm_processing_service.dart';
 import 'package:memex/domain/models/diary_draft.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/diary_audit.dart';
@@ -98,6 +100,32 @@ import 'package:memex/domain/models/character_editor.dart';
 
 /// Local data service for Memex. Handles all data operations via local storage (FileSystemService, DB).
 class MemexRouter {
+  PkmProcessingService get _processing => PkmProcessingService.instance;
+  Stream<PkmProgress> get pkmProcessingChanges => _processing.changes;
+
+  Future<Result<PkmProgress>> pkmProcessingStatus() => runResult(() async {
+    await _ensureInitialized();
+    return _processing.status(await _diaryUser());
+  });
+
+  Future<Result<PkmProgress>> startPkmProcessing() => runResult(() async {
+    await _ensureInitialized();
+    return _processing.start(await _diaryUser());
+  });
+
+  Future<Result<PkmProgress>> pausePkmProcessing() =>
+      runResult(() async => _processing.pause(await _diaryUser()));
+
+  Future<void> resumePkmProcessing() async {
+    try {
+      await _ensureInitialized();
+      final uid = await UserStorage.getUserId();
+      if (uid != null) await _processing.resume(uid);
+    } catch (_) {
+      // Optional foreground work must never block the home screen.
+    }
+  }
+
   NotionDiaryService get _diary => NotionDiaryService.instance;
   Stream<DiaryStatus> get notionDiaryChanges => _diary.changes;
 
@@ -556,6 +584,7 @@ class MemexRouter {
   /// Apply latest per-user workspace storage configuration immediately.
   /// Rebuilds card cache for current user so reads reflect new workspace root.
   Future<void> applyWorkspaceStorageChange() async {
+    await _processing.quiesce();
     final userId = await UserStorage.getUserId();
     if (userId != null) HydratedCardCache.instance.clearUser(userId);
     await _abandonCardCacheRebuild();
@@ -602,6 +631,7 @@ class MemexRouter {
       throw StateError('Active account changed before deletion');
     }
     final storage = FileSystemService.instance;
+    await _processing.quiesce();
     final db = AppDatabase.instance;
     await LocalTaskExecutor.instance.stopAndWaitForActiveTasks();
     try {
@@ -629,6 +659,7 @@ class MemexRouter {
   }
 
   void _resetAccountState() {
+    _processing.release();
     _diary.release();
     if (FileSystemService.isInitialized) {
       FileSystemService.instance.abandonCardCacheRebuild();
@@ -641,6 +672,7 @@ class MemexRouter {
   }
 
   Future<void> _closeAccountWorkspace() async {
+    await _processing.quiesce();
     await LocalTaskExecutor.instance.stopAndWaitForActiveTasks();
     await AgentBackgroundCoordinator.instance.stop();
     await AgentBackgroundTaskService.instance

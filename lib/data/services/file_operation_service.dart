@@ -261,6 +261,21 @@ class FileOperationService {
 
   // ==================== Write ====================
 
+  /// Serialize a verified, atomic PKM replacement with ordinary editor writes.
+  /// A null change is a replay that did not alter the document.
+  Future<void> commitPkmChange(
+      String filePath, Future<String?> Function() commit) async {
+    if (!path.isAbsolute(filePath) ||
+        !isPkmWorkspaceFile(filePath) ||
+        path.extension(filePath).toLowerCase() != '.md') {
+      throw ArgumentError('Expected a PKM Markdown file');
+    }
+    await _withFileLock(filePath, () async {
+      final change = await commit();
+      if (change != null) _notifyWorkspaceFileChanged(filePath, change);
+    });
+  }
+
   /// Write file (maps to server Write). [filePath] must be absolute. Returns result message.
   Future<String> writeFile({
     required String filePath,
@@ -913,11 +928,6 @@ ${addLineNumbers(snippet, startLine: startLine)}''';
       searchPath = _resolvePath(searchPath, workingDirectory);
     }
 
-    // Pattern might also need resolution if it's an absolute path (virtual)
-    if (pattern.startsWith('/')) {
-      pattern = _resolvePath(pattern, workingDirectory);
-    }
-
     final actualSearchPath = searchPath ?? workingDirectory;
     if (actualSearchPath == null) {
       throw ApiException(
@@ -948,7 +958,12 @@ ${addLineNumbers(snippet, startLine: startLine)}''';
           _maskResult('$searchPathStr is not a directory', workingDirectory));
     }
 
-    // Convert glob to regex
+    // Match the same slash-separated, search-relative paths the walker emits.
+    if (pattern.startsWith('/') && workingDirectory != null) {
+      pattern = path.relative(_resolvePath(pattern, workingDirectory),
+          from: searchPathStr);
+    }
+    pattern = pattern.replaceAll(path.separator, '/');
     final regexPattern = _globToRegex(pattern);
     final regex = RegExp(regexPattern);
 
@@ -997,13 +1012,13 @@ ${addLineNumbers(snippet, startLine: startLine)}''';
     if (limitedFiles.isEmpty) {
       return 'No files found';
     } else {
-      final result = limitedFiles.join('\n');
+      final result = limitedFiles
+          .map((file) => displayWorkspacePath(file, workingDirectory))
+          .join('\n');
       if (truncated) {
-        return _maskResult(
-            '$result\n(Results are truncated. Consider using a more specific path or pattern.)',
-            workingDirectory);
+        return '$result\n(Results are truncated. Consider using a more specific path or pattern.)';
       }
-      return _maskResult(result, workingDirectory);
+      return result;
     }
   }
 
@@ -1168,7 +1183,7 @@ ${addLineNumbers(snippet, startLine: startLine)}''';
       workingDirectory: workingDirectory,
     );
     if (ripgrepResult != null) {
-      return _maskResult(ripgrepResult, workingDirectory);
+      return _displayGrepResult(ripgrepResult, workingDirectory);
     }
 
     final regex = _compileGrepPattern(
@@ -1222,6 +1237,19 @@ ${addLineNumbers(snippet, startLine: startLine)}''';
             _maskResult('Invalid output mode: $outputMode', workingDirectory));
     }
 
+    return _displayGrepResult(result, workingDirectory);
+  }
+
+  String _displayGrepResult(String result, String? workingDirectory) {
+    if (Platform.isWindows) {
+      // Both engines emit an absolute path before the optional colon and
+      // matching text. A global slash replacement would corrupt note content.
+      result = result.replaceAllMapped(
+        RegExp(r'^(?:[A-Za-z]:[\\/]|\\\\)[^:\r\n]+', multiLine: true),
+        (match) => displayWorkspacePath(match[0]!, workingDirectory)
+            .replaceAll(path.separator, '/'),
+      );
+    }
     return _maskResult(result, workingDirectory);
   }
 

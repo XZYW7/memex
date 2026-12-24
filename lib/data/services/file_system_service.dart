@@ -2616,7 +2616,7 @@ class FileSystemService {
   /// Audit the source files even when the card search index is rebuilding.
   /// Bound memory, avoid UI-thread YAML parsing and never log a broken card's
   /// contents. Null rows indicate unreadable files, not missing records.
-  Stream<CardData?> scanTaggedCards(String userId, String tag,
+  Stream<CardData?> scanTaggedCards(String userId, String? tag,
       {bool Function()? cancelled}) async* {
     final root = Directory(getCardsPath(userId));
     if (!await root.exists()) return;
@@ -2647,7 +2647,7 @@ class FileSystemService {
   }
 
   static Future<List<CardData?>> _readTaggedBatch(
-          Map<String, String> batch, String tag) =>
+          Map<String, String> batch, String? tag) =>
       Isolate.run(() {
         final rows = <CardData?>[];
         for (final file in batch.entries) {
@@ -2656,7 +2656,8 @@ class FileSystemService {
             final card = CardData.fromJson(_yamlToMap(raw));
             if (card.factId != file.key) {
               rows.add(null);
-            } else if (card.deleted != true && card.tags.contains(tag)) {
+            } else if (card.deleted != true &&
+                (tag == null || card.tags.contains(tag))) {
               rows.add(card);
             }
           } catch (_) {

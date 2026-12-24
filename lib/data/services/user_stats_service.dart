@@ -276,7 +276,8 @@ class UserStatsService {
     for (final event in events) {
       final type = event['event_type'];
       if (type != 'file_created' && type != 'file_modified') continue;
-      final filePath = event['file_path']?.toString();
+      final filePath =
+          event['file_path']?.toString().replaceAll(path.separator, '/');
       if (filePath == null || !filePath.startsWith('PKM/')) continue;
 
       final date = _eventDate(event);
@@ -318,10 +319,11 @@ class UserStatsService {
       final date = _dateOnly(stat.modified);
       if (!_dateInRange(date, range)) continue;
       final key = _dateKey(date);
-      final relative = path.join(
-        'PKM',
-        path.relative(entity.path, from: root.path),
-      );
+      final relative = path.posix.join(
+          'PKM',
+          path
+              .relative(entity.path, from: root.path)
+              .replaceAll(path.separator, '/'));
       daily[key]?.knowledgeUnits += 1;
       details[key]?.knowledgePaths.add(relative);
     }
@@ -337,7 +339,8 @@ class UserStatsService {
     final createdByDay = <String, Set<String>>{};
     for (final event in events) {
       if (event['event_type'] != 'file_created') continue;
-      final filePath = event['file_path']?.toString();
+      final filePath =
+          event['file_path']?.toString().replaceAll(path.separator, '/');
       if (filePath == null || !filePath.startsWith('KnowledgeInsights/')) {
         continue;
       }

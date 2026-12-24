@@ -520,6 +520,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       if (mounted) {
         unawaited(_memexRouter.syncPeer(automatic: true));
         unawaited(_memexRouter.refreshNotionDiary(automatic: true));
+        unawaited(_memexRouter.resumePkmProcessing());
       }
 
       // Start onboarding demo on first launch
@@ -1685,6 +1686,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       unawaited(_memexRouter.syncPeer(automatic: true));
       unawaited(_memexRouter.refreshNotionDiary(automatic: true));
+      unawaited(_memexRouter.resumePkmProcessing());
       if (!_eventBus.isConnected) {
         _eventBus.connect();
       }

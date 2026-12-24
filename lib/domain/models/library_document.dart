@@ -1,4 +1,5 @@
 import 'package:path/path.dart' as p;
+import 'package:memex/domain/models/pkm_processing.dart';
 
 /// A read-only preview derived from the user's Markdown.
 class LibraryDocument {
@@ -8,13 +9,16 @@ class LibraryDocument {
       required this.excerpt,
       required this.topics,
       required this.sources,
+      this.diarySources = const {},
       required this.openTasks,
       required this.totalTasks,
       required this.items,
       required this.modified});
 
   final String path, title, excerpt;
-  final Set<String> topics, sources;
+  final Set<String> topics, sources, diarySources;
+  Set<String> get _allSources =>
+      diarySources.isEmpty ? sources : {...sources, ...diarySources};
   final int openTasks, totalTasks, items, modified;
 
   static final _fact = RegExp(r'<!--\s*fact_id:\s*([^\s>]+)\s*-->');
@@ -119,6 +123,7 @@ class LibraryDocument {
         excerpt: statusLine.isEmpty ? excerpt : statusLine,
         topics: labels,
         sources: sources,
+        diarySources: pkmDiarySources(content),
         openTasks: open,
         totalTasks: tasks,
         items: items,
@@ -133,6 +138,7 @@ class LibraryDocument {
           excerpt: excerpt,
           topics: {...topics, ...tags},
           sources: verified,
+          diarySources: diarySources,
           openTasks: openTasks,
           totalTasks: totalTasks,
           items: items,
@@ -140,7 +146,7 @@ class LibraryDocument {
 
   int get usefulness =>
       (totalTasks > 0 || items >= 2 ? 3 : 0) +
-      (sources.length >= 2 ? 2 : 0) +
+      (sources.length + diarySources.length >= 2 ? 2 : 0) +
       (excerpt.isNotEmpty ? 1 : 0);
 
   static List<LibraryDocument> highlights(
@@ -175,9 +181,9 @@ class LibraryDocument {
       if (!pinned.contains(d.path) &&
           selected.any((s) =>
               s.title == d.title ||
-              (d.sources.isNotEmpty &&
-                  d.sources.length == s.sources.length &&
-                  s.sources.containsAll(d.sources)))) {
+              (d._allSources.isNotEmpty &&
+                  d._allSources.length == s._allSources.length &&
+                  s._allSources.containsAll(d._allSources)))) {
         continue;
       }
       selected.add(d);
@@ -218,7 +224,7 @@ class LibraryFolder {
           folders.putIfAbsent(path, () => LibraryFolder._(path, doc));
       documentFolders[doc.path] = folder;
       folder.documentCount++;
-      folder._sources.addAll(doc.sources);
+      folder._sources.addAll(doc._allSources);
       if (doc.modified > folder.latest.modified ||
           (doc.modified == folder.latest.modified &&
               doc.path.compareTo(folder.latest.path) < 0)) {

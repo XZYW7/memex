@@ -7,6 +7,7 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/config/app_flavor.dart';
 import 'package:memex/domain/models/llm_config.dart';
@@ -110,6 +111,7 @@ void main() {
     });
     addTearDown(() => PathProviderPlatform.instance = paths);
     AppFlavor.init('global');
+    FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({'language': 'en'});
     await UserStorage.initL10n();
     await UserStorage.saveUser(user);
