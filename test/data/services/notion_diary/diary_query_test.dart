@@ -32,6 +32,15 @@ void main() {
       ('2024-02-29 日记', '2024-02-29', '2024-02-29'),
       ('读一下20261212的日记', '2026-12-12', '2026-12-12'),
       ('从12月30日到1月2日的日记', '2026-12-30', '2027-01-02'),
+      ('10-12月的日记怎么样了，以及pkm', '2026-10-01', '2026-12-31'),
+      ('十月到十二月的日记和 PKM 按月分别有多少篇？', '2026-10-01', '2026-12-31'),
+      ('10月至12月日记和知识库整理得怎么样了？', '2026-10-01', '2026-12-31'),
+      ('看看2025年10 月 ～ 12 月的鹅卵石日记', '2025-10-01', '2025-12-31'),
+      ('12月到1月的日记', '2026-12-01', '2027-01-31'),
+      ('2025年12月到2026年2月的日记', '2025-12-01', '2026-02-28'),
+      ('10-12 日记', '2026-10-12', '2026-10-12'),
+      ('10月12日的日记', '2026-10-12', '2026-10-12'),
+      ('2026-10-12 日记', '2026-10-12', '2026-10-12'),
       ('Show me my journal from last month', '2026-12-01', '2026-12-31'),
     ]) {
       final query = _parse(question)!;
@@ -40,6 +49,68 @@ void main() {
       expect(query.terms, isEmpty, reason: question);
     }
     expect(_parse('2026年2月29日日记'), isNull);
+    expect(_parse('10-13月的日记'), isNull);
+    expect(_parse('2026年10月至2025年12月的日记'), isNull);
+  });
+
+  test('overview samples the whole period and counts every eligible page',
+      () async {
+    final question = _parse('10-12月的日记怎么样了，以及pkm')!;
+    final entries = [
+      for (final month in [9, 10, 11, 12])
+        for (var day = 10; day < 20; day++)
+          _entry('$month-$day', '2026-${month.toString().padLeft(2, '0')}-$day',
+              '散步 $month-$day',
+              shared: true),
+    ];
+    final result = await question.select(entries);
+    expect(question.includePkm, isTrue);
+    expect(result.matchedIds, hasLength(30));
+    expect(result.text, contains('最早 2026-10-10，最近 2026-12-19'));
+    expect(result.ids, hasLength(6));
+    for (final month in [10, 11, 12]) {
+      expect(result.text, contains('2026-$month 10篇'));
+      expect(result.ids.where((id) => id.startsWith('$month-')), hasLength(2));
+    }
+  });
+
+  test('restrict read-only overviews to clear status questions', () {
+    for (final text in [
+      '10-12月的日记怎么样了，以及pkm',
+      '2026 年 10 月至 12 月的日记和 PKM 整理进度怎么样了？',
+      '帮我看日记整理进度',
+      '鹅卵石日记和知识库的进度呢',
+      '10月到12月日记整理得怎么样了？',
+    ]) {
+      expect(DiaryQuery.isReadOnlyOverview(text), isTrue, reason: text);
+    }
+    for (final text in [
+      '10-12月的日记怎么样了，顺便给我重建PKM',
+      '把日记整理到知识库，告诉我进度',
+      '日记整理进PKM，告诉我进度',
+      '10-12月日记如何写',
+      '记录一下今天的情况',
+      '日记里有没有提到PKM？',
+      'PKM怎么样了？',
+    ]) {
+      expect(DiaryQuery.isReadOnlyOverview(text), isFalse, reason: text);
+    }
+  });
+
+  test('topic misses, empty months and requests to skip PKM remain distinct',
+      () async {
+    final query = _parse('10到12月的日记里有没有提到PKM？')!;
+    expect(query.terms, ['pkm']);
+    expect(query.includePkm, isFalse);
+    final selected = await query.select([
+      _entry('a', '2026-10-03', '公园'),
+      _entry('b', '2026-12-01', 'PKM 计划'),
+    ]);
+    expect(selected.text, contains('2026-10 1篇，2026-11 0篇，2026-12 1篇'));
+    expect(selected.text, contains('关键词命中 1篇'));
+    expect(selected.matchedIds, {'b'});
+    expect(selected.text, isNot(contains('公园')));
+    expect(_parse('10-12月的日记怎么样了，不要看PKM')!.includePkm, isFalse);
   });
 
   test('does not retrieve for captures, other authors, refusals or app help',

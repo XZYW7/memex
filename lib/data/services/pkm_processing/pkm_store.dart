@@ -216,18 +216,21 @@ class PkmStore {
     }
   }
 
-  Future<void> load() => _gate.synchronized(_load);
+  Future<void> load({bool Function()? cancelled}) =>
+      _gate.synchronized(() => _load(cancelled: cancelled));
 
-  Future<void> _load() async {
+  Future<void> _load({bool Function()? cancelled}) async {
     _seen = -1;
     _documents.clear();
     _owner.clear();
     _conflicts.clear();
     _factIds.clear();
+    if (cancelled?.call() == true) throw const PkmConflictException();
     if (await _directory(_root, create: false)) {
       final listing = await _fs.getRecentPkmFiles(_uid,
           limit: 0x7fffffff, forceRefresh: true, strict: true);
       for (final file in listing) {
+        if (cancelled?.call() == true) throw const PkmConflictException();
         final path = file['path'] as String;
         if (path.split('/').any((segment) => segment.startsWith('.'))) continue;
         if ((file['size'] as int) > _maxFileSize) {
@@ -244,6 +247,20 @@ class PkmStore {
   String? revisionFor(String key) {
     if (_conflicts.contains(key)) throw const PkmConflictException();
     return _documents[_owner[key]]?.blocks[key]?.revision;
+  }
+
+  /// Only the verified section owned by this diary. Do not fall back to
+  /// the document preview, which can include unrelated or handwritten text.
+  ({String path, String revision, String excerpt})? diarySection(String key) {
+    if (!key.startsWith('notion:')) return null;
+    final revision = revisionFor(key);
+    final path = _owner[key];
+    if (revision == null || path == null) return null;
+    if (!_allowed(path)) throw const PkmConflictException();
+    final excerpt = _documents[path]!.excerpts[key]!;
+    // _excerpt has removed the URL and collapsed whitespace.
+    final body = excerpt.split(RegExp(r'> AI 推测（仅供参考）|\[')).first;
+    return (path: path, revision: revision, excerpt: body.trim());
   }
 
   static bool validContent(String text) =>

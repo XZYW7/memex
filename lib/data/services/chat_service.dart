@@ -18,6 +18,7 @@ import 'package:memex/data/services/chat_run_registry.dart';
 import 'package:memex/data/services/custom_agent_config_service.dart';
 import 'package:memex/data/model/chat_artifact.dart';
 import 'package:memex/data/services/location_context_service.dart';
+import 'package:memex/data/services/notion_diary/diary_query.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/diary_cache.dart' show DiaryEntry;
 import 'package:memex/domain/models/custom_agent_config.dart';
@@ -518,11 +519,26 @@ class ChatService {
       trimmedMessage,
       preparedImages,
     );
+    final chatAgent = agentName ?? 'memex_agent';
+    final chatScene = scene ?? 'assistant';
 
     // 1. Session Management
     try {
       final sessionExists = finalSessionId.isNotEmpty &&
           await _chatStorage.sessionExists(userId, finalSessionId);
+      // Decide before writing the session or enqueuing. Both offline capture
+      // and the online record hook must skip placeholders for this turn.
+      if (chatAgent == 'memex_agent' &&
+          (chatScene == 'super_agent_home' || chatScene == 'assistant') &&
+          (sceneId == null || sceneId.isEmpty) &&
+          (refs == null || refs.isEmpty) &&
+          images.isEmpty &&
+          DiaryQuery.isReadOnlyOverview(trimmedMessage) &&
+          (!sessionExists ||
+              await _isCustomAgentSession(userId, finalSessionId) == false)) {
+        isQuickQuery = true;
+        runMode = AgentRunMode.readOnly.wireName;
+      }
       if (!sessionExists) {
         if (finalSessionId.isNotEmpty) {
           _logger.warning(
@@ -627,8 +643,8 @@ class ChatService {
           'turn_id': turnId,
           'session_id': finalSessionId,
           'message': trimmedMessage,
-          'agent_name': agentName ?? 'memex_agent',
-          'scene': scene ?? 'assistant',
+          'agent_name': chatAgent,
+          'scene': chatScene,
           'scene_id': sceneId,
           'refs': refs,
           'images': preparedImages.map((image) => image.toTaskJson()).toList(),

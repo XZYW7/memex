@@ -7,6 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:memex/agent/super_agent/diary_recall_hook.dart';
+import 'package:memex/data/services/file_system_service.dart';
+import 'package:memex/data/services/pkm_processing/pkm_sources.dart';
+import 'package:memex/data/services/pkm_processing/pkm_store.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
 import 'package:memex/data/services/notion_diary/diary_cache.dart';
 import 'package:memex/data/services/notion_diary/legacy_diary_match.dart';
 import 'package:memex/domain/models/card_model.dart';
@@ -25,6 +29,81 @@ const _token = 'synthetic-notion-token';
 const _question = '2026年1月2日我在日记里写了什么？';
 
 void main() {
+  test('shared-only month overview checks all PKM links outside the sample',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('memex-overview-');
+    final files = FileSystemService.detached(dataRoot: temp.path);
+    final now = DateTime.now();
+    final year = now.month < 10 ? now.year - 1 : now.year;
+    final entries = <DiaryEntry>[];
+    for (final month in [9, 10, 11, 12]) {
+      for (final day in [4, 12, 27]) {
+        final date =
+            DateTime(year, month, day).toIso8601String().substring(0, 10);
+        entries.add((
+          page: DiaryPage(
+            id: entries.length.toRadixString(16).padLeft(32, 'a'),
+            date: date,
+            title: '${date.replaceAll('-', '')}-七',
+            parentId: _shared,
+            edited: '',
+            shared: true,
+          ),
+          text: '散步记录 $date',
+        ));
+      }
+    }
+    final service = NotionDiaryService(
+      files: files,
+      user: () async => _user,
+      vault: _MemoryVault(),
+      cache: (uid, config) async =>
+          DiaryCache(p.join(temp.path, uid), config.cacheKey),
+      reader: (_) => _SharedArchive(entries),
+    );
+    addTearDown(() async {
+      service.release();
+      await temp.delete(recursive: true);
+    });
+    await service.connect(_user, token: _token, personal: '', shared: _shared);
+    await service.waitForRefresh();
+    expect((await service.status(_user)).ready, 12);
+    final store = PkmStore(files, _user);
+    await store.load();
+    const path = 'Areas/户外.md';
+    // Only middle days have been processed. The prompt excerpts use the
+    // first and last days, so sample-only matching would give zero links.
+    for (final entry in entries.where((e) => e.page.date.endsWith('-12'))) {
+      await store.apply(
+          diarySource(entry)!,
+          PkmProposal(
+              path: path, body: '户外活动 ${entry.page.date}', insight: '个人猜测'));
+    }
+    final file = File(p.join(files.getPkmPath(_user), path));
+    final before = await file.readAsBytes();
+    const question = '10-12月的日记怎么样了，以及pkm';
+    final sent = await _ask(service, question);
+    expect(sent.last, question);
+    final report = sent.first;
+    expect(report, contains('Diary coverage report'));
+    expect(report, contains('鹅卵石（仅署名「七」）'));
+    expect(report, isNot(contains('Personal Diary=false')));
+    expect(report, contains('$year-10-01 至 $year-12-31'));
+    expect(report, contains('共 9 篇，版本一致 3 篇（涉及 1 篇笔记）'));
+    expect(report, contains(path));
+    expect(report, isNot(contains('散步记录 $year-09')));
+    for (final month in [10, 11, 12]) {
+      expect(report, contains('散步记录 $year-$month-'));
+      expect(report, contains('$year-$month 3/1/0/0/2'));
+    }
+    final plain = (await _ask(service, '10-12月的日记怎么样了')).first;
+    expect(plain, isNot(contains(path)));
+    final personal = (await _ask(service, '10-12月的个人日记怎么样了')).first;
+    expect(personal, contains('未选择个人日记'));
+    expect(personal, isNot(contains('散步记录')));
+    expect(await file.readAsBytes(), before);
+  });
+
   test('save and append on one device, then recall on a separate device',
       () async {
     final dir = await Directory.systemTemp.createTemp('memex-two-devices-');
@@ -243,6 +322,25 @@ Map<String, dynamic> _notionResponse(String path) {
   };
 }
 
+class _SharedArchive implements DiaryReader {
+  _SharedArchive(this.entries);
+  final List<DiaryEntry> entries;
+
+  @override
+  Future<List<DiaryPage>> list(String rootId, {required bool shared}) async {
+    expect(rootId, _shared);
+    expect(shared, isTrue);
+    return entries.map((e) => e.page).toList();
+  }
+
+  @override
+  Future<String?> read(DiaryPage page) async =>
+      entries.singleWhere((e) => e.page.id == page.id).text;
+
+  @override
+  void close() {}
+}
+
 class _MemoryVault extends DiaryVault {
   DiaryCredentials? value;
   DiaryDraft? draft;
@@ -330,6 +428,8 @@ Future<List<String>> _ask(NotionDiaryService service, String question,
   }
   expect(history, isNot(contains('个人记录里的果园')));
   expect(history, isNot(contains('鹅卵石里的散步')));
+  expect(history, isNot(contains('散步记录')));
+  expect(history, isNot(contains('Areas/户外.md')));
   return client.requests.single.contents
       .skip(1)
       .whereType<TextPart>()

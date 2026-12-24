@@ -2,6 +2,13 @@ import 'dart:isolate';
 import 'package:memex/data/services/search/query_matcher.dart';
 import 'diary_cache.dart';
 
+typedef _Match = ({DiaryEntry entry, int score, int pos});
+typedef DiarySelection = ({
+  String text,
+  List<String> ids,
+  Set<String> matchedIds
+});
+
 /// Only explicit diary lookups and questions about personal history may
 /// include diary evidence. Keep ordinary captures and unrelated requests out.
 class DiaryQuery {
@@ -10,10 +17,11 @@ class DiaryQuery {
   final bool? shared;
   final bool chronological;
   final bool followUp;
+  final bool includePkm;
   final List<String> terms;
 
   const DiaryQuery._(this.question, this.from, this.to, this.shared,
-      this.chronological, this.followUp, this.terms);
+      this.chronological, this.followUp, this.terms, this.includePkm);
 
   static final _source =
       RegExp(r'鹅卵石(?:堆成的小屋)?|个人日记|日记|随笔|\b(?:diary|journal)\b');
@@ -32,6 +40,26 @@ class DiaryQuery {
       r'吗|呢|什么|怎样|怎么|咋|如何|哪些|哪天|哪里|哪儿|何时|几次|为什么|有没有|有没|[?？]|回顾|总结|回忆|查询|查找|查|找|看看|看下|看一看|帮我看|梳理|分析|对比|回想|回看|记得|翻|查看|打开|读|when|did i|what|how|summari[zs]e|show me|read');
   static final _date = RegExp(
       r'(?<!\d)(?:(20\d{2})[-./年])?(\d{1,2})[-./月](\d{1,2})(?:日|号)?(?!\d)|(?<!\d)(20\d\d)(\d\d)(\d\d)(?!\d)');
+  // The final 月 disambiguates 10-12月 (a range) from 10-12 (a day).
+  static final _monthSpan = RegExp(
+      r'(?<![\d./月-])(?:(20\d\d)\s*年\s*)?(\d{1,2})\s*月?\s*(?:到|至|[-–—~～])\s*'
+      r'(?:(20\d\d)\s*年\s*)?(\d{1,2})\s*月(?!\s*\d{1,2}\s*[日号])');
+  static const _months = [
+    '一',
+    '二',
+    '三',
+    '四',
+    '五',
+    '六',
+    '七',
+    '八',
+    '九',
+    '十',
+    '十一',
+    '十二'
+  ];
+  static final _namedMonth =
+      RegExp(r'(?<![一二三四五六七八九十])([一二三四五六七八九]|十[一二]?)(?=月)');
   static final _month = RegExp(
       r'(?:(20\d{2})[-./年])?(\d{1,2})月|(?<!\d)(20\d\d)[-/](\d{1,2})(?![\d/-])');
   static final _day = RegExp(r'今日|今天|昨天|昨日|前天|yesterday|today');
@@ -40,16 +68,44 @@ class DiaryQuery {
       r'(?:最近|近|过去)(?:一周|一个星期|七天|7天|三天|3天|两周|一个月|30天)|(?:past|last) 7 days');
   static final _relativeMonth = RegExp(r'上个?月|这个?月|本月|last month|this month');
   static final _year = RegExp(r'前年|去年|今年|20\d\d年|last year|this year');
+  static final _pkm = RegExp(r'(?<![a-z0-9_])pkm(?![a-z0-9_])|知识库');
+  static final _pkmTopic = RegExp(
+      r'(?:提到|提过|写过|聊过|关于|包含|讨论|说过|谈过|有关|涉及|里有没有).{0,8}(?:pkm|知识库)|(?:pkm|知识库).{0,5}(?:这个词|相关的日记)');
+  static final _skipPkm =
+      RegExp(r'(?:不要|别|不用|无需|不看|不查|不含|排除).{0,6}(?:pkm|知识库)');
+  static final _overview =
+      RegExp(r'怎么样|怎样了|咋样|如何|进度|进展|状态|情况|概况|概览|覆盖|多少篇|几篇|整理好了吗|整理完了吗');
+  static final _action = RegExp(
+      r'回填|补齐|补写|回放|重跑|重新|重建|删除|移除|修改|更新|新增|新建|修复|合并|移动|归档|写入|保存|创建|记录一下|添加|生成|执行|继续|开始|'
+      r'(?:帮我|请|顺便|并|然后|再|把|给我).{0,6}整理(?!进度|情况|得怎么样|好了吗|完了吗)|'
+      r'整理(?:到|进(?!度)|成|一下)|\b(?:save|create|edit|delete|update|write)\b');
+
+  /// Only unambiguous status questions should change how a home turn runs.
+  static bool isReadOnlyOverview(String question) {
+    final q = question.trim().toLowerCase();
+    if (q.length > 600 ||
+        !_source.hasMatch(q) ||
+        !_overview.hasMatch(q) ||
+        _action.hasMatch(q)) {
+      return false;
+    }
+    final query = parse(q);
+    return query != null && query.terms.isEmpty;
+  }
+
   static final _follow = RegExp(
       r'^(?:那|再|然后|那么)?(?:之后|之前|后来|接着|再后来|然后|接下来|后面|还有|再往后|再往前|继续|还有别的)(?:呢|吗|怎么样了|怎么了|如何|发生了什么|说说|讲讲|一下)?[？?。！!…]*$|^(?:and then|what happened next|what about later)\??$');
   static final _filler = RegExp(
-      r'帮我|麻烦|个人|这[个些]|时候|一下|一看|一翻|一读|那天|发生|事情|什么事|关于|提到|解决|做了|干了|说了|写了|记了|内容|原文|整理|里面|自己|经历|类似|那次|后来|感觉|时间|哪一篇|最新|最近|有没有|可以|能不能|怎么样|情况|那段|怎么了|'
+      r'按月|每月|各月|分别|以及|帮我|麻烦|个人|这[个些]|时候|一下|一看|一翻|一读|那天|发生|事情|什么事|关于|提到|解决|做了|干了|说了|写了|记了|内容|原文|整理|里面|自己|经历|类似|那次|后来|感觉|时间|哪一篇|最新|最近|有没有|可以|能不能|怎么样|情况|那段|怎么了|'
       r'[我的你了都又是这一那在写过做有事中里和与及下帮从到请给把看啊吧呀嘛啥时么]|'
       r'\b(?:the|and|from|my|when|for|was|have|ever|please|about|entries|entry|of|happened|write|wrote|say|said|do|did|show|notion)\b');
 
   static DiaryQuery? parse(String text, {String? previous, DateTime? now}) {
-    final q = text.trim().toLowerCase();
-    if (q.isEmpty || q.length > 600 || _exclude.hasMatch(q)) return null;
+    final raw = text.trim().toLowerCase();
+    if (raw.isEmpty || raw.length > 600) return null;
+    final q = raw.replaceAllMapped(
+        _namedMonth, (match) => (_months.indexOf(match[1]!) + 1).toString());
+    if (_exclude.hasMatch(q)) return null;
     if (_follow.hasMatch(q)) {
       final prior = previous == null ? null : parse(previous, now: now);
       if (prior == null) return null;
@@ -59,14 +115,30 @@ class DiaryQuery {
           ? null
           : DateTime(
               anchor.year, anchor.month, anchor.day + (forward ? 1 : -1));
-      return DiaryQuery._(prior.question, forward ? edge : null,
-          forward ? null : edge, prior.shared, forward, true, prior.terms);
+      return DiaryQuery._(
+          prior.question,
+          forward ? edge : null,
+          forward ? null : edge,
+          prior.shared,
+          forward,
+          true,
+          prior.terms,
+          prior.includePkm);
     }
     final source = _source.hasMatch(q);
     if ((source || q.contains('notion')) && _tech.hasMatch(q)) return null;
-    final times = [_date, _month, _recent, _day, _week, _relativeMonth, _year];
+    final times = [
+      _monthSpan,
+      _date,
+      _month,
+      _recent,
+      _day,
+      _week,
+      _relativeMonth,
+      _year
+    ];
     final dated = times.any((p) => p.hasMatch(q));
-    final asks = _ask.hasMatch(q);
+    final asks = _ask.hasMatch(q) || (source && _overview.hasMatch(q));
     final mine = q.contains('我') || RegExp(r'\b(i|me|my)\b').hasMatch(q);
     if (!source && (!(dated || _recall.hasMatch(q)) || !asks || !mine)) {
       return null;
@@ -79,8 +151,19 @@ class DiaryQuery {
     final shared = q.contains('鹅卵石');
     final personal = q.contains('个人日记') || q.contains('diary');
     final scope = shared == personal ? null : shared;
-    var cleaned = q;
-    for (final p in [...times, _source, _recall, _ask, _filler]) {
+    final skipPkm = _skipPkm.hasMatch(q);
+    final includePkm =
+        source && _pkm.hasMatch(q) && !skipPkm && !_pkmTopic.hasMatch(q);
+    var cleaned = q.replaceAll(_skipPkm, ' ');
+    for (final p in [
+      ...times,
+      _source,
+      if (includePkm) _pkm,
+      if (source) _overview,
+      _recall,
+      _ask,
+      _filler
+    ]) {
       cleaned = cleaned.replaceAll(p, ' ');
     }
     if (!asks && RegExp(r'[\u3400-\u9fff\w]').hasMatch(cleaned)) return null;
@@ -93,8 +176,25 @@ class DiaryQuery {
     };
     DateTime shift(int n) => DateTime(today.year, today.month, today.day + n);
     DateTime? start, end;
-    final dates = _date.allMatches(q).toList();
-    if (dates.isNotEmpty) {
+    final span = _monthSpan.firstMatch(q);
+    final dates = _date.allMatches(q.replaceAll(_monthSpan, ' ')).toList();
+    if (span != null) {
+      if (dates.isNotEmpty || _monthSpan.allMatches(q).length != 1) return null;
+      final first = int.parse(span[2]!);
+      final last = int.parse(span[4]!);
+      if (first < 1 || first > 12 || last < 1 || last > 12) return null;
+      final explicitEnd = int.tryParse(span[3] ?? '');
+      final crossesYear = last < first ? 1 : 0;
+      final startYear = int.tryParse(span[1] ?? '') ??
+          (explicitEnd != null
+              ? explicitEnd - crossesYear
+              : first > today.month && specifiedYear == null
+                  ? year - 1
+                  : year);
+      start = DateTime(startYear, first);
+      end = DateTime(explicitEnd ?? startYear + crossesYear, last + 1, 0);
+      if (end.isBefore(start)) return null;
+    } else if (dates.isNotEmpty) {
       if (dates.length > 2) return null;
       for (final date in dates) {
         final y = date[1] ?? date[4];
@@ -173,7 +273,7 @@ class DiaryQuery {
     }
     if (!source && !dated && tokens.isEmpty) return null;
     return DiaryQuery._(text.trim(), start, end, scope,
-        RegExp('最早|第一次|首次').hasMatch(q), false, tokens.toList());
+        RegExp('最早|第一次|首次').hasMatch(q), false, tokens.toList(), includePkm);
   }
 
   bool includes(String day, bool isShared) {
@@ -189,22 +289,105 @@ class DiaryQuery {
       (await select(candidates)).text;
 
   // Carry the actual selected page IDs separately from untrusted Markdown.
-  Future<({String text, List<String> ids})> select(
-          List<DiaryEntry> candidates) =>
-      Isolate.run(() {
-        final ids = <String>[];
-        return (text: _rank(candidates, ids), ids: ids);
-      });
+  Future<DiarySelection> select(List<DiaryEntry> candidates) =>
+      Isolate.run(() => _rank(candidates));
 
-  String _rank(List<DiaryEntry> entries, List<String> selected) {
+  String _dateLabel(DateTime day) => day.toIso8601String().substring(0, 10);
+
+  // Report the whole local window, including months with zero entries. Never
+  // confuse a topic miss or a limited prompt sample with a missing month.
+  String _coverage(Map<String, int> months, int total, int hits,
+      String? earliest, String? latest) {
+    final first = from, last = to;
+    final out = StringBuffer('本机所选范围');
+    if (first != null) out.write(' 自 ${_dateLabel(first)}');
+    if (last != null) out.write(' 至 ${_dateLabel(last)}');
+    out.write('，可读正文 $total篇');
+    if (earliest != null && latest != null) {
+      out.write('（最早 $earliest，最近 $latest）');
+    }
+    if (terms.isNotEmpty) out.write('，其中关键词命中 $hits篇');
+    out.writeln('。');
+    if (first != null && last != null) {
+      final length =
+          (last.year - first.year) * 12 + last.month - first.month + 1;
+      if (length <= 24) {
+        for (var i = 0; i < length; i++) {
+          final month =
+              _dateLabel(DateTime(first.year, first.month + i)).substring(0, 7);
+          months.putIfAbsent(month, () => 0);
+        }
+      }
+    }
+    if (months.isNotEmpty && months.length <= 24) {
+      final sorted = months.keys.toList()..sort();
+      out.writeln(
+          '按月可读正文  ${sorted.map((m) => '$m ${months[m]}篇').join('，')}。');
+    }
+    return out.toString();
+  }
+
+  List<_Match> _sample(List<_Match> matches) {
+    const limit = 6;
+    final unique = <String>{};
+    final distinct = matches.where((m) => unique.add(m.entry.text.trim()));
+    if (from == null ||
+        to == null ||
+        terms.isNotEmpty ||
+        chronological ||
+        (from!.year == to!.year && from!.month == to!.month)) {
+      return distinct.take(limit).toList();
+    }
+    // Share the excerpt budget across months. Take opposite ends of each
+    // month before filling in the middle. For long windows spread the six
+    // slots over the entire span, including the oldest and newest month.
+    final groups = <String, List<_Match>>{};
+    for (final hit in distinct) {
+      (groups[hit.entry.page.date.substring(0, 7)] ??= []).add(hit);
+    }
+    final buckets = groups.values.toList();
+    if (buckets.length > limit) {
+      return List.generate(
+          limit,
+          (i) =>
+              buckets[(i * (buckets.length - 1) / (limit - 1)).round()].first);
+    }
+    final result = <_Match>[];
+    for (var round = 0; result.length < limit; round++) {
+      final before = result.length;
+      for (final bucket in buckets) {
+        if (bucket.length <= round) continue;
+        final offset = round ~/ 2;
+        result.add(bucket[round.isEven ? offset : bucket.length - 1 - offset]);
+        if (result.length == limit) break;
+      }
+      if (result.length == before) break;
+    }
+    return result;
+  }
+
+  DiarySelection _rank(List<DiaryEntry> entries) {
+    final selected = <String>[];
+    final matchedIds = <String>{};
+    DiarySelection result(String text) =>
+        (text: text, ids: selected, matchedIds: matchedIds);
     if (followUp && from == null && to == null) {
-      return 'No date anchor for this follow-up. Ask for a date before searching further.';
+      return result(
+          'No date anchor for this follow-up. Ask for a date before searching further.');
     }
     final seen = <String>{};
-    final matches = <({DiaryEntry entry, int score, int pos})>[];
+    final months = <String, int>{};
+    String? earliest, latest;
+    final matches = <_Match>[];
     for (final e in entries) {
       if (!includes(e.page.date, e.page.shared)) continue;
-      if (e.text.trim().isEmpty || !seen.add(e.page.id)) continue;
+      final date = e.page.date;
+      if (date.length != 10 || e.text.trim().isEmpty || !seen.add(e.page.id)) {
+        continue;
+      }
+      if (earliest == null || date.compareTo(earliest) < 0) earliest = date;
+      if (latest == null || date.compareTo(latest) > 0) latest = date;
+      months.update(date.substring(0, 7), (n) => n + 1, ifAbsent: () => 1);
       final lower = terms.isEmpty ? '' : e.text.toLowerCase();
       var score = 0, pos = 0, longest = 0;
       for (final term in terms) {
@@ -217,10 +400,14 @@ class DiaryQuery {
         }
       }
       if (score == 0 && terms.isNotEmpty) continue;
+      matchedIds.add(e.page.id);
       matches.add((entry: e, score: score, pos: pos));
     }
+    final counts =
+        _coverage(months, seen.length, matches.length, earliest, latest);
     if (matches.isEmpty) {
-      return 'No matching diary entries in the available cache. Do not infer missing events.';
+      return result(
+          '${counts}No matching diary entries in the available cache. Do not infer missing events.');
     }
     matches.sort((a, b) {
       final byScore = b.score.compareTo(a.score);
@@ -228,12 +415,10 @@ class DiaryQuery {
       final byDate = a.entry.page.date.compareTo(b.entry.page.date);
       return chronological ? byDate : -byDate;
     });
-    final unique = <String>{};
-    final sample =
-        matches.where((m) => unique.add(m.entry.text.trim())).take(6).toList();
+    final sample = _sample(matches);
     final excerptSize = sample.length <= 2 ? 2000 : 780;
-    final out = StringBuffer(
-        'Selected ${sample.length} of ${matches.length} candidates. Excerpts only. ');
+    final out = StringBuffer(counts)
+      ..write('下方仅摘录 ${sample.length} 篇，不能据此声称通读全文。');
     if (followUp) out.write('Follow-up about the preceding question. ');
     for (final match in sample) {
       final page = match.entry.page;
@@ -246,6 +431,6 @@ class DiaryQuery {
       out.write(
           '\n${page.date} · ${page.shared ? '鹅卵石 · 七' : 'Diary'} https://www.notion.so/${page.id}\n$excerpt\n');
     }
-    return out.toString();
+    return result(out.toString());
   }
 }

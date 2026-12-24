@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:memex/data/services/file_system_service.dart';
 import 'package:memex/domain/models/diary_draft.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 import 'diary_cache.dart';
+import 'diary_pkm_evidence.dart';
 import 'diary_query.dart';
 import 'diary_audit.dart';
 import 'notion_reader.dart';
@@ -70,6 +72,7 @@ class NotionDiaryService {
   final CacheFactory _cache;
   final ReaderFactory _reader;
   final WriterFactory _writer;
+  final FileSystemService? _files;
   final Future<String?> Function() _user;
   final Lock _lock = Lock();
   final Map<String, int> _versions = {};
@@ -88,8 +91,10 @@ class NotionDiaryService {
       CacheFactory cache = DiaryCache.open,
       ReaderFactory? reader,
       WriterFactory? writer,
+      FileSystemService? files,
       Future<String?> Function() user = UserStorage.getUserId})
       : _cache = cache,
+        _files = files,
         _reader = reader ?? ((key) => NotionReader(key)),
         _writer = writer ?? ((key) => NotionReader(key)),
         _user = user;
@@ -482,6 +487,42 @@ class NotionDiaryService {
     }
   }
 
+  static String _scope(DiaryStatus status, DiaryQuery query) {
+    final sources = [
+      if (status.shared.isNotEmpty && query.shared != false) '鹅卵石（仅署名「七」）',
+      if (status.personal.isNotEmpty && query.shared != true) '个人日记',
+    ];
+    final last =
+        status.lastUpdated?.toLocal().toIso8601String().substring(0, 16);
+    final state = [
+      if (status.busy) '正在刷新',
+      if (status.skipped > 0) '跳过 ${status.skipped} 篇',
+      if (status.error != null) '刷新异常（${status.error}）',
+      if (last == null) '尚未完成首次刷新',
+    ];
+    return '本次只查 ${sources.join('、')} 的本机缓存。'
+        '${last == null ? '' : '上次完整刷新 $last。'}'
+        '${state.isEmpty ? '' : '${state.join('，')}，结果可能不完整，不能据此判断原文缺失。'}';
+  }
+
+  Future<String> _checkPkm(
+      _Session session, int version, List<DiaryEntry> selected) async {
+    // This optional local comparison must leave time for the diary hook to
+    // return the excerpts even on large workspaces or slow phone storage.
+    const unavailable = '本机 PKM 核对暂未完成，覆盖情况未知。';
+    final files = _files ??
+        (FileSystemService.isInitialized ? FileSystemService.instance : null);
+    if (files == null) return unavailable;
+    var expired = false;
+    bool stopped() =>
+        expired || !_active(session) || version != revision(session.uid);
+    return diaryPkmEvidence(files, session.uid, selected, stopped)
+        .timeout(const Duration(milliseconds: 1800), onTimeout: () {
+      expired = true;
+      return unavailable;
+    });
+  }
+
   Future<String?> recall(String userId, String question,
       {String? previousQuestion, Map<String, DiaryEntry>? diarySources}) async {
     diarySources?.clear();
@@ -491,6 +532,12 @@ class NotionDiaryService {
     final session = await _load(userId);
     if (session == null) return null;
     await _guard(session);
+    if (query.shared == false && session.config.personal.isEmpty) {
+      return '本机未选择个人日记，本次未检索该来源，未用共享日记替代。';
+    }
+    if (query.shared == true && session.config.shared.isEmpty) {
+      return '本机未选择鹅卵石，本次未检索该来源，未用个人日记替代。';
+    }
     final version = revision(userId);
     session.priority = query;
     try {
@@ -516,6 +563,15 @@ class NotionDiaryService {
       final selection = await query.select(entries);
       await _guard(session);
       if (version != revision(userId)) return null;
+      String? pkm;
+      if (query.includePkm) {
+        pkm = await _checkPkm(session, version, [
+          for (final entry in entries)
+            if (selection.matchedIds.contains(entry.page.id)) entry,
+        ]);
+        await _guard(session);
+        if (version != revision(userId)) return null;
+      }
       // Bind this turn to the exact snapshot used for the excerpts even if
       // another refresh completed while the ranker was running.
       if (diarySources != null && selection.ids.isNotEmpty) {
@@ -523,14 +579,11 @@ class NotionDiaryService {
         diarySources.addAll(indexLegacyPages(
             entries.where((entry) => ids.contains(entry.page.id))));
       }
-      final results = selection.text;
-      final last =
-          status.lastUpdated?.toLocal().toIso8601String() ?? 'not completed';
-      return 'Device diary cache. Personal Diary=${status.personal.isNotEmpty}; '
-          'shared diary (七 only)=${status.shared.isNotEmpty}. '
-          'Available=${status.ready}/${status.total}, skipped=${status.skipped}, '
-          'refreshing=${status.busy}, last full refresh=$last, '
-          'error=${status.error ?? 'none'}. If coverage is incomplete, say so.\n$results';
+      return [
+        _scope(status, query),
+        selection.text,
+        if (pkm != null) pkm,
+      ].join('\n');
     } finally {
       if (identical(session.priority, query)) session.priority = null;
     }

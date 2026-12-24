@@ -277,6 +277,10 @@ void main() {
       expect(presets, queued ? isNot(contains('pkm')) : contains('pkm'));
       expect(capturePrompt(pkmQueued: enabled).contains('agent_type: "pkm"'),
           !queued);
+      expect(
+          capturePrompt(pkmQueued: enabled),
+          contains(
+              'Notion diary pages link directly to PKM by page identity.'));
     }
 
     await check(queued: false);
