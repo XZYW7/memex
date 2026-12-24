@@ -1,3 +1,4 @@
+import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:memex/l10n/app_localizations.dart';
 
 extension PkmProcessingLabels on AppLocalizations {
@@ -49,6 +50,73 @@ extension PkmProcessingLabels on AppLocalizations {
       _zh ? '新增或更新 $count 条' : 'Added or updated $count';
   String pkmSkipped(int count) => _zh ? '跳过 $count 条' : 'Skipped $count';
   String pkmFailed(int count) => _zh ? '失败 $count 条' : 'Failed $count';
+
+  String get structureTitle => _zh ? '知识库结构维护' : 'Note organization';
+  String get structureIntro => _zh
+      ? '为笔记提炼摘要，把长文按主题拆分，保留原文和来源。可单独整理，无需开启自动整理。'
+      : 'Summarize notes and split long ones by topic, keeping the original text and sources. You can run this manually even when auto-organization is off.';
+  String get structureAuto => _zh ? '自动局部重整' : 'Maintain notes automatically';
+  String get structureAutoHint => _zh
+      ? '首次检查内容集中的长文，以后只处理发生变化的主题。'
+      : 'Start with long, crowded notes. After that, revisit only changed topics.';
+  String get structureRequiresAuto => _zh
+      ? '需先开启上方的自动整理。'
+      : 'Turn on auto-organization above to use this option.';
+  String get structurePaused => _zh
+      ? '随自动整理暂停。恢复自动整理后继续维护。'
+      : 'Paused until you resume auto-organization.';
+  String get structureOne => _zh ? '整理指定笔记' : 'Organize one note';
+  String get structureThis => _zh ? '整理这篇笔记' : 'Organize this note';
+  String get structureAll => _zh ? '重整整个知识库' : 'Review all notes';
+  String get structureSearch => _zh ? '搜索笔记名称或路径' : 'Search names or paths';
+  String get structureNoMatch => _zh ? '没有匹配的笔记' : 'No matching notes';
+  String get structureEmpty => _zh ? '暂无可整理的笔记' : 'No eligible notes';
+  String get structureStale => _zh
+      ? '当前状态已变化，请关闭后重新选择。'
+      : 'The current state changed. Close and select again.';
+  String get structureStart => _zh ? '确认整理' : 'Organize';
+  String get structureEnable =>
+      _zh ? '开启自动局部重整？' : 'Enable automatic maintenance?';
+  String get structureAutoConsent => _zh
+      ? '首次会检查已有长文，按需生成摘要并拆分主题。之后每次整理只维护发生变化的相关笔记，内容未变时不会为结构维护调用模型。'
+      : 'Check existing long notes for summaries and topic splits. Future passes cover only changed notes. Unchanged notes need no model calls for maintenance.';
+  String get structureOneConsent => _zh
+      ? '只检查所选笔记，按需更新摘要、拆分主题并更新导航。未变化的已整理笔记会跳过。'
+      : 'Check this note, update its summary, split by topic if needed and refresh the index. Unchanged, previously organized notes will be skipped.';
+  String get structureAllConsent => _zh
+      ? '这一次会检查所有符合条件的笔记，更新摘要和导航，按需拆分长文。已整理且未变化的笔记会跳过。如果中途停止，再次运行即可继续。'
+      : 'Review all eligible notes once, update summaries and the index and split long notes as needed. Unchanged, completed notes are skipped. Run again to resume interrupted work.';
+  String get structureConsent => _zh
+      ? '建议先备份。Memex 会保留原文和来源，遇到手动修改冲突会跳过。笔记标题和正文片段会发送给当前聊天模型，可能产生 API 费用。'
+      : 'Back up first. Memex keeps the original text and sources and skips conflicting manual edits. Note titles and excerpts go to the current chat model. API charges may apply.';
+  String get structureWorking => _zh ? '正在维护知识库结构' : 'Organizing notes';
+  String get structureWait => _zh
+      ? '上方的卡片和日记整理结束后，即可维护笔记结构。'
+      : 'Wait for the current card and diary pass to finish before organizing notes.';
+  String get structureBackground => _zh
+      ? '关闭后仍会继续。可在「设置 → 知识库自动整理」查看进度，结束后重新打开笔记即可查看更新。'
+      : 'Closing this dialog keeps the task running. Check progress in Settings → Auto-organize notes, then reopen the note to see changes.';
+  String get structureStopped => _zh ? '本次维护已停止' : 'Maintenance stopped';
+  String get structureStop => _zh ? '停止本次维护' : 'Stop this run';
+  String get structureIndexHint => _zh
+      ? '整理后的导航位于知识库的 $pkmNavigationPath。'
+      : 'Find the index under $pkmNavigationPath after organization.';
+  String get structureOpenIndex => _zh ? '打开知识导航' : 'Open note index';
+  String structureProgress(int done, int total) =>
+      _zh ? '已检查 $done / $total 篇' : 'Reviewed $done of $total notes';
+  String structureSaved(int n) => _zh ? '已整理 $n 篇' : 'Organized $n';
+  String structureCreated(int n) => _zh ? '拆出 $n 篇' : 'Created $n';
+  String structureSkipped(int n) => _zh ? '跳过 $n 篇' : 'Skipped $n';
+  String structureProtected(int n) => _zh ? '已保护 $n 篇' : 'Protected $n';
+  String structureFailed(int n) => _zh ? '失败 $n 篇' : 'Failed $n';
+  String structureProblem(String code) => switch (code) {
+        'partial' => _zh
+            ? '部分笔记未能整理。再次运行可继续检查剩余内容。'
+            : 'Some notes could not be organized. Run again to review the remaining notes.',
+        'stopped' => structureStopped,
+        _ => pkmProblem(code),
+      };
+
   String pkmProblem(String code) => switch (code) {
         'model' || 'http' => _zh
             ? '暂时无法调用模型，请检查 Memex AI 的模型配置和授权后重试。'

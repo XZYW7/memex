@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/domain/models/timeline_card_model.dart';
+import 'package:memex/l10n/pkm_processing_labels.dart';
 import 'package:memex/ui/chat/widgets/open_super_agent_dialog.dart';
 import 'package:memex/ui/core/cards/templates/classic_card.dart';
 import 'package:memex/ui/core/widgets/agent_logo_loading.dart';
@@ -11,6 +12,8 @@ import 'package:memex/ui/core/widgets/back_button.dart';
 import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/knowledge/view_models/knowledge_base_viewmodel.dart';
 import 'package:memex/ui/knowledge/view_models/knowledge_file_viewmodel.dart';
+import 'package:memex/ui/settings/view_models/pkm_processing_viewmodel.dart';
+import 'package:memex/ui/settings/widgets/pkm_structure_card.dart';
 import 'package:memex/ui/timeline/widgets/timeline_card_detail_screen.dart';
 import 'package:memex/utils/logger.dart';
 import 'package:memex/utils/result.dart';
@@ -23,10 +26,46 @@ import 'package:url_launcher/url_launcher.dart';
 
 final _logger = getLogger('KnowledgeFilePage');
 
+// Knowledge paths use forward slashes on every platform. Decode individual
+// file names only once so an encoded separator cannot change the path depth.
+String? _linkedNote(String current, String href) {
+  if (href.isEmpty || href.contains(RegExp(r'[?#]'))) return null;
+  final folder = current.split('/')..removeLast();
+  final segments = href.split('/');
+  if (!segments.last.toLowerCase().endsWith('.md')) return null;
+  try {
+    for (final segment in segments) {
+      if (segment == '.') continue;
+      if (segment == '..') {
+        if (folder.isEmpty) return null;
+        folder.removeLast();
+        continue;
+      }
+      final name = Uri.decodeComponent(segment);
+      if (name.isEmpty ||
+          name.startsWith('.') ||
+          name.endsWith('.') ||
+          name.trim() != name ||
+          name.contains(RegExp(r'[\x00-\x1f/\\:*?"<>|%]'))) {
+        return null;
+      }
+      folder.add(name);
+    }
+  } on ArgumentError {
+    return null;
+  } on FormatException {
+    return null;
+  }
+  final target = folder.join('/');
+  return target == current ? null : target;
+}
+
 class KnowledgeFilePage extends StatefulWidget {
   final String filePath;
+  final String? _from;
 
-  const KnowledgeFilePage({super.key, required this.filePath});
+  const KnowledgeFilePage({super.key, required this.filePath}) : _from = null;
+  const KnowledgeFilePage._linked(this.filePath, this._from);
 
   @override
   State<KnowledgeFilePage> createState() => _KnowledgeFilePageState();
@@ -34,10 +73,12 @@ class KnowledgeFilePage extends StatefulWidget {
 
 class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
   late final MemexRouter _memexRouter;
-  late final KnowledgeFileViewModel _file;
+  late KnowledgeFileViewModel _file;
   late String _documentPath = widget.filePath;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isDownloading = false;
+  bool _organizing = false;
 
   @override
   void initState() {
@@ -59,7 +100,10 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
     if (result.isOk) {
       context.read<KnowledgeBaseViewModel?>()?.opened(_documentPath);
     }
-    setState(() => _isLoading = false);
+    setState(() {
+      _isLoading = false;
+      _loadFailed = !result.isOk;
+    });
   }
 
   Future<void> _downloadFile() async {
@@ -122,8 +166,31 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
             context, UserStorage.l10n.operationFailed(e.toString())));
   }
 
+  Future<void> _organize() async {
+    if (_organizing || _isLoading || _loadFailed) return;
+    final note = _documentPath;
+    final vm = PkmProcessingViewModel(router: _memexRouter);
+    _organizing = true;
+    try {
+      final changed = await PkmStructureCard.forNote(context, vm, note);
+      if (!mounted || !changed || _documentPath != note) return;
+      // A split may have moved some source cards into child documents.
+      _file.dispose();
+      _file = KnowledgeFileViewModel(router: _memexRouter);
+      setState(() => _isLoading = true);
+      await _loadFile();
+    } finally {
+      _organizing = false;
+      vm.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final vm = context.watch<KnowledgeBaseViewModel?>();
+    final canOrganize = !_isLoading &&
+        !_loadFailed &&
+        PkmProcessingViewModel.supportsStructure(_documentPath);
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -137,9 +204,14 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
         leading: const AppBackButton(),
         iconTheme: const IconThemeData(color: Color(0xFF64748B)),
         actions: [
-          if (context.watch<KnowledgeBaseViewModel?>() case final vm?)
+          if (vm != null || canOrganize)
             PopupMenuButton<String>(
                 onSelected: (action) async {
+                  if (action == 'structure') {
+                    await _organize();
+                    return;
+                  }
+                  if (vm == null) return;
                   if (action == "move") {
                     await _move();
                     return;
@@ -151,19 +223,27 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
                   }
                 },
                 itemBuilder: (_) => [
-                      PopupMenuItem(
-                          value: "move",
-                          child: Text(UserStorage.l10n.libraryMove)),
-                      PopupMenuItem(
-                          value: 'pin',
-                          child: Text(vm.pinned.contains(_documentPath)
-                              ? UserStorage.l10n.libraryUnpin
-                              : UserStorage.l10n.libraryPin)),
-                      PopupMenuItem(
-                          value: 'hide',
-                          child: Text(vm.hidden.contains(_documentPath)
-                              ? UserStorage.l10n.libraryShow
-                              : UserStorage.l10n.libraryHide))
+                      if (canOrganize)
+                        PopupMenuItem(
+                          key: const Key('pkm-this-note'),
+                          value: 'structure',
+                          child: Text(UserStorage.l10n.structureThis),
+                        ),
+                      if (vm != null) ...[
+                        PopupMenuItem(
+                            value: "move",
+                            child: Text(UserStorage.l10n.libraryMove)),
+                        PopupMenuItem(
+                            value: 'pin',
+                            child: Text(vm.pinned.contains(_documentPath)
+                                ? UserStorage.l10n.libraryUnpin
+                                : UserStorage.l10n.libraryPin)),
+                        PopupMenuItem(
+                            value: 'hide',
+                            child: Text(vm.hidden.contains(_documentPath)
+                                ? UserStorage.l10n.libraryShow
+                                : UserStorage.l10n.libraryHide))
+                      ]
                     ]),
           IconButton(
               icon: const Icon(Icons.auto_fix_high_outlined),
@@ -174,7 +254,9 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
           IconButton(
             key: const ValueKey('knowledge_file_download_button'),
             tooltip: UserStorage.l10n.downloadFile,
-            onPressed: (_isLoading || _isDownloading) ? null : _downloadFile,
+            onPressed: (_isLoading || _loadFailed || _isDownloading)
+                ? null
+                : _downloadFile,
             icon: _isDownloading
                 ? const SizedBox(
                     width: 20,
@@ -189,6 +271,19 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
           ? const Center(child: AgentLogoLoading())
           : CustomScrollView(
               slivers: [
+                if (_loadFailed)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: TextButton(
+                        onPressed: () {
+                          setState(() => _isLoading = true);
+                          unawaited(_loadFile());
+                        },
+                        child: Text(UserStorage.l10n.dataLoadFailedRetry),
+                      ),
+                    ),
+                  ),
                 SliverPadding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -227,6 +322,20 @@ class _KnowledgeFilePageState extends State<KnowledgeFilePage> {
                           RegExp(r'^https://www\.notion\.so/[0-9a-f]{32}$')
                               .hasMatch(href)) {
                         unawaited(_openDiary(href));
+                      } else if (href != null) {
+                        final target = _linkedNote(_documentPath, href);
+                        if (target == null) return;
+                        if (target == widget._from) {
+                          Navigator.pop(context);
+                        } else {
+                          Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => KnowledgeFilePage._linked(
+                                  target, _documentPath),
+                            ),
+                          );
+                        }
                       }
                     },
                   ),

@@ -75,6 +75,7 @@ class PkmEngine {
     required bool Function() stopped,
     required bool Function(DiaryEntry) currentDiary,
     required void Function(PkmProgress) onProgress,
+    void Function(String path)? onSavedPath,
     bool incomplete = false,
   }) async {
     final inputs = await PkmInputs.collect(fs, uid, diaries, stopped);
@@ -180,6 +181,8 @@ class PkmEngine {
               body: proposals.map((p) => p.body).toSet().join('\n\n'),
               insight: proposals.first.insight);
           await docs.apply(source, proposal, guard: guard);
+          final target = docs.pathForSource(source.key);
+          if (target != null) onSavedPath?.call(target);
           await checkpoint.put(source, 'saved');
           saved++;
           if (!source.isDiary && proposal.insight.isNotEmpty && !stopped()) {

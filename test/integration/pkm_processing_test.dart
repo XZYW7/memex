@@ -12,6 +12,7 @@ import 'package:memex/data/services/notion_diary/notion_reader.dart';
 import 'package:memex/data/services/pkm_processing/pkm_processing_service.dart';
 import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -104,6 +105,79 @@ void main() {
     await service.quiesce();
     await diary.events.close();
     await temp.delete(recursive: true);
+  });
+
+  test('opt-in structure maintenance refreshes only a changed diary topic',
+      () async {
+    await service.quiesce();
+    final outlines = <String>[];
+    service = PkmProcessingService(
+        diary: diary,
+        files: files,
+        debounce: Duration.zero,
+        worker: (s, c, i) async =>
+            PkmProposal(path: 'Areas/Study.md', body: s.text, insight: ''),
+        structureWorker: (input, attempt, token) async {
+          outlines.add(input.title);
+          return PkmOutline(summary: 'Reviewed ${outlines.length}');
+        });
+    await service.start(_uid);
+    await service.idle;
+    expect(outlines, isEmpty);
+    await service.setStructureEnabled(_uid, true);
+    await service.idle;
+    final before = await note.readAsString();
+    expect(outlines, isEmpty);
+    expect(await service.hasStructureIndex(_uid), isTrue);
+    expect(await service.structurePaths(_uid), ['Areas/Study.md']);
+    final changed = settled();
+    diary.finish('new diary details');
+    await changed;
+    await service.idle;
+    expect(outlines, ['Study']);
+    final raw = await note.readAsString();
+    expect(raw, isNot(before));
+    expect(raw, contains('new diary details'));
+    expect(visiblePkmText(raw), contains('Reviewed 1'));
+    expect(visiblePkmText(raw), isNot(contains('memex-outline')));
+    expect(visiblePkmText(raw), isNot(contains('memex-pkm')));
+    await service.start(_uid);
+    await service.idle;
+    expect(outlines, ['Study']);
+    expect((await service.structureStatus(_uid)).skipped, 1);
+    await service.setStructureEnabled(_uid, false);
+    final another = settled();
+    diary.finish('fresh information');
+    await another;
+    await service.idle;
+    expect(outlines, ['Study']);
+    await service.organizeStructure(_uid, path: 'Areas/Study.md');
+    await service.idle;
+    expect(outlines, ['Study', 'Study']);
+    expect((await service.structureStatus(_uid)).enabled, isFalse);
+  });
+
+  test('stopping an in-flight manual outline keeps the note intact', () async {
+    await service.quiesce();
+    final reply = Completer<PkmOutline>();
+    final ready = Completer<void>();
+    service = PkmProcessingService(
+        files: files,
+        diary: diary,
+        structureWorker: (input, attempt, token) async {
+          ready.complete();
+          return reply.future;
+        });
+    await note.parent.create(recursive: true);
+    await note.writeAsString('Keep this note.');
+    await service.organizeStructure(_uid, path: 'Areas/Study.md');
+    await ready.future.timeout(const Duration(seconds: 5));
+    expect((await service.stopStructure(_uid)).running, isFalse);
+    reply.complete(const PkmOutline(summary: 'Late response'));
+    await service.idle;
+    expect(await note.readAsString(), 'Keep this note.');
+    expect((await service.structureStatus(_uid)).error, 'stopped');
+    expect(await service.hasStructureIndex(_uid), isFalse);
   });
 
   test('initial sync, diary edits and completed cards use one durable queue',

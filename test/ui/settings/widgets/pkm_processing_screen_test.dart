@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:memex/l10n/pkm_processing_labels.dart';
 import 'package:memex/ui/settings/view_models/pkm_processing_viewmodel.dart';
 import 'package:memex/ui/settings/widgets/pkm_processing_screen.dart';
@@ -32,6 +33,62 @@ class _Router extends Fake implements MemexRouter {
   int starts = 0;
   int pauses = 0;
   Completer<Result<PkmProgress>>? initial, starting;
+  final structures =
+      StreamController<PkmStructureProgress>.broadcast(sync: true);
+  PkmStructureProgress structure = const PkmStructureProgress();
+  final auto = <bool>[];
+  final jobs = <String?>[];
+  int stops = 0;
+  bool hasIndex = false;
+  bool offline = false;
+  List<String> notes = ['Areas/旧文.md', 'Projects/规划.md'];
+  Completer<Result<List<String>>>? listing;
+
+  @override
+  Stream<PkmStructureProgress> get pkmStructureChanges => structures.stream;
+
+  @override
+  Future<Result<PkmStructureProgress>> pkmStructureStatus() async =>
+      offline ? Error(StateError('private response')) : Ok(structure);
+
+  @override
+  Future<Result<bool>> hasPkmStructureIndex() async => Ok(hasIndex);
+
+  @override
+  Future<Result<List<String>>> pkmStructurePaths() async {
+    if (listing != null) return listing!.future;
+    return Ok(notes);
+  }
+
+  @override
+  Future<Result<PkmStructureProgress>> setPkmStructureEnabled(
+      bool enabled) async {
+    auto.add(enabled);
+    structure = PkmStructureProgress(enabled: enabled);
+    return Ok(structure);
+  }
+
+  @override
+  Future<Result<PkmStructureProgress>> organizePkmStructure(
+      {String? path}) async {
+    jobs.add(path);
+    structure = PkmStructureProgress(
+      enabled: structure.enabled,
+      running: true,
+      total: 2,
+      done: 1,
+      currentPath: path,
+    );
+    return Ok(structure);
+  }
+
+  @override
+  Future<Result<PkmStructureProgress>> stopPkmStructure() async {
+    stops++;
+    structure =
+        PkmStructureProgress(enabled: structure.enabled, error: 'stopped');
+    return Ok(structure);
+  }
 
   @override
   Stream<PkmProgress> get pkmProcessingChanges => events.stream;
@@ -78,6 +135,7 @@ void main() {
     router = _Router();
   });
   tearDown(() => router.events.close());
+  tearDown(() => router.structures.close());
 
   PkmProcessingViewModel create() {
     final vm = PkmProcessingViewModel(router: router);
@@ -277,5 +335,144 @@ void main() {
     expect(vm.status, isNull);
     expect(router.events.hasListener, isFalse);
     expect(router.pauses, 0);
+  });
+
+  testWidgets('one note requires a selection and consent, then can be stopped',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 580);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await open(tester);
+    final l = UserStorage.l10n;
+    expect(find.text(l.structureTitle), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(_key('structure-auto')).onChanged,
+        isNull);
+    expect(_key('structure-index'), findsNothing);
+    await _tap(tester, 'structure-one');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(router.jobs, isEmpty);
+    await _tap(tester, 'structure-one');
+    await tester.enterText(_key('structure-search'), 'none');
+    await tester.pump();
+    expect(find.text(l.structureNoMatch), findsOneWidget);
+    await tester.enterText(_key('structure-search'), 'PROJECTS');
+    await tester.pump();
+    expect(find.text(router.notes.first), findsNothing);
+    await tester.tap(find.text(router.notes.last));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(router.notes.last), findsOneWidget);
+    expect(router.jobs, isEmpty);
+    await _tap(tester, 'structure-confirm');
+    expect(router.jobs, [router.notes.last]);
+    expect(router.starts, 0);
+    expect(router.auto, isEmpty);
+    expect(
+        tester
+            .widget<LinearProgressIndicator>(_key('structure-progress'))
+            .value,
+        0.5);
+    expect(_key('structure-all'), findsNothing);
+    await _tap(tester, 'structure-stop');
+    expect(router.stops, 1);
+    expect(find.text(l.structureStopped), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('auto-maintenance has independent consent and survives a stop',
+      (tester) async {
+    router.status = const PkmProgress(enabled: true);
+    await open(tester);
+    await _tap(tester, 'structure-auto');
+    for (final phrase in ['先备份', '正文片段', 'API 费用', '未变']) {
+      expect(
+          find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.textContaining(phrase)),
+          findsOneWidget);
+    }
+    await _tap(tester, 'structure-cancel');
+    expect(router.auto, isEmpty);
+    await _tap(tester, 'structure-auto');
+    await _tap(tester, 'structure-confirm');
+    expect(router.auto, [true]);
+    await _tap(tester, 'structure-all');
+    await _tap(tester, 'structure-confirm');
+    expect(router.jobs, [null]);
+    await _tap(tester, 'structure-stop');
+    expect(tester.widget<SwitchListTile>(_key('structure-auto')).value, isTrue);
+    await _tap(tester, 'structure-auto');
+    expect(router.auto, [true, false]);
+    expect(router.pauses, 0);
+    expect(router.starts, 0);
+  });
+
+  testWidgets('whole library confirmation expires when the account changes',
+      (tester) async {
+    await open(tester);
+    await _tap(tester, 'structure-all');
+    expect(find.textContaining('中途停止'), findsOneWidget);
+    expect(router.jobs, isEmpty);
+    router.events.add(const PkmProgress(error: 'account'));
+    router.events.add(const PkmProgress());
+    router.structures.add(const PkmStructureProgress());
+    await tester.pumpAndSettle();
+    expect(_key('structure-confirm'), findsNothing);
+    expect(find.text(UserStorage.l10n.structureStale), findsOneWidget);
+    await _tap(tester, 'structure-cancel');
+    expect(router.jobs, isEmpty);
+  });
+
+  testWidgets('late note lists are hidden after an account change',
+      (tester) async {
+    router.listing = Completer<Result<List<String>>>();
+    await open(tester);
+    await tester.ensureVisible(_key('structure-one'));
+    await tester.pump();
+    await tester.tap(_key('structure-one'));
+    await tester.pump();
+    router.structures.add(const PkmStructureProgress(error: 'account'));
+    router.listing!.complete(Ok(router.notes));
+    await tester.pumpAndSettle();
+    expect(find.text(UserStorage.l10n.structureStale), findsOneWidget);
+    expect(find.text(router.notes.first), findsNothing);
+    expect(router.jobs, isEmpty);
+  });
+
+  testWidgets('structure failure is isolated, progress and navigation recover',
+      (tester) async {
+    await UserStorage.setLocale(const Locale('en'));
+    router.offline = true;
+    await open(tester);
+    expect(_key('structure-all'), findsNothing);
+    expect(_key('start'), findsOneWidget);
+    expect(find.textContaining('private response'), findsNothing);
+    router.offline = false;
+    router.hasIndex = true;
+    router.structure = const PkmStructureProgress(
+        total: 6,
+        done: 6,
+        saved: 3,
+        created: 2,
+        protected: 1,
+        failed: 1,
+        skipped: 1,
+        error: 'partial');
+    await _tap(tester, 'structure-reload');
+    final l = UserStorage.l10n;
+    expect(find.text('Review all notes'), findsOneWidget);
+    expect(find.text(l.structureProgress(6, 6)), findsOneWidget);
+    expect(find.text(l.structureSaved(3)), findsOneWidget);
+    expect(find.text(l.structureCreated(2)), findsOneWidget);
+    expect(find.text(l.structureSkipped(1)), findsOneWidget);
+    expect(find.text(l.structureProtected(1)), findsOneWidget);
+    expect(find.text(l.structureFailed(1)), findsOneWidget);
+    expect(find.text(l.structureProblem('partial')), findsOneWidget);
+    expect(_key('structure-index'), findsOneWidget);
+    router.events.add(_running);
+    await tester.pump();
+    expect(find.text(l.structureWait), findsOneWidget);
+    expect(tester.widget<TextButton>(_key('structure-all')).onPressed, isNull);
   });
 }

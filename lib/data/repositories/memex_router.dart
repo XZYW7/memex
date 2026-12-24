@@ -1,5 +1,6 @@
 import 'package:memex/domain/models/library_document.dart';
 import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:memex/data/services/pkm_processing/pkm_processing_service.dart';
 import 'package:memex/domain/models/diary_draft.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
@@ -115,6 +116,32 @@ class MemexRouter {
 
   Future<Result<PkmProgress>> pausePkmProcessing() =>
       runResult(() async => _processing.pause(await _diaryUser()));
+
+  Stream<PkmStructureProgress> get pkmStructureChanges =>
+      _processing.structureChanges;
+
+  Future<Result<PkmStructureProgress>> pkmStructureStatus() =>
+      runResult(() async {
+        await _ensureInitialized();
+        return _processing.structureStatus(await _diaryUser());
+      });
+
+  Future<Result<List<String>>> pkmStructurePaths() =>
+      runResult(() async => _processing.structurePaths(await _diaryUser()));
+
+  Future<Result<bool>> hasPkmStructureIndex() =>
+      runResult(() async => _processing.hasStructureIndex(await _diaryUser()));
+
+  Future<Result<PkmStructureProgress>> setPkmStructureEnabled(bool enabled) =>
+      runResult(() async =>
+          _processing.setStructureEnabled(await _diaryUser(), enabled));
+
+  Future<Result<PkmStructureProgress>> organizePkmStructure({String? path}) =>
+      runResult(() async =>
+          _processing.organizeStructure(await _diaryUser(), path: path));
+
+  Future<Result<PkmStructureProgress>> stopPkmStructure() =>
+      runResult(() async => _processing.stopStructure(await _diaryUser()));
 
   Future<void> resumePkmProcessing() async {
     try {

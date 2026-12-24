@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:memex/l10n/pkm_processing_labels.dart';
+import 'package:memex/ui/knowledge/widgets/knowledge_file_page.dart';
 import 'package:memex/ui/settings/view_models/pkm_processing_viewmodel.dart';
+import 'package:memex/ui/settings/widgets/pkm_structure_card.dart';
 import 'package:memex/utils/user_storage.dart';
 
 class PkmProcessingSettingsTile extends StatelessWidget {
@@ -130,6 +133,8 @@ class _PkmProcessingScreenState extends State<PkmProcessingScreen> {
     }
 
     final theme = Theme.of(context);
+    final busy =
+        _vm.pending || _vm.structurePending || _vm.structure?.running == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -141,7 +146,7 @@ class _PkmProcessingScreenState extends State<PkmProcessingScreen> {
           FilledButton.icon(
             key: const Key('pkm-start'),
             icon: const Icon(Icons.play_arrow_rounded),
-            onPressed: _vm.pending || status.running ? null : _enable,
+            onPressed: busy || status.running ? null : _enable,
             label: Text(status.total > 0 ? l.pkmResume : l.pkmEnable),
           ),
         ] else ...[
@@ -149,7 +154,7 @@ class _PkmProcessingScreenState extends State<PkmProcessingScreen> {
             FilledButton.icon(
               key: const Key('pkm-retry'),
               icon: const Icon(Icons.refresh),
-              onPressed: _vm.pending ? null : () => _vm.start(),
+              onPressed: busy ? null : () => _vm.start(),
               label: Text(_needsRetry(status) ? l.pkmRetry : l.pkmRunNow),
             ),
             const SizedBox(height: 8),
@@ -157,7 +162,7 @@ class _PkmProcessingScreenState extends State<PkmProcessingScreen> {
           OutlinedButton.icon(
             key: const Key('pkm-pause'),
             icon: const Icon(Icons.pause_rounded),
-            onPressed: _vm.pending ? null : _vm.pause,
+            onPressed: busy ? null : _vm.pause,
             label: Text(l.pkmPause),
           ),
         ],
@@ -166,6 +171,17 @@ class _PkmProcessingScreenState extends State<PkmProcessingScreen> {
           status.enabled ? l.pkmForeground : l.pkmPreserve,
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 24),
+        PkmStructureCard(
+          viewModel: _vm,
+          openIndex: () => Navigator.push<void>(
+            context,
+            MaterialPageRoute(
+              builder: (_) =>
+                  const KnowledgeFilePage(filePath: pkmNavigationPath),
+            ),
           ),
         ),
       ],

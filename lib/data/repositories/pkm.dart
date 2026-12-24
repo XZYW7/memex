@@ -262,10 +262,19 @@ Future<Map<String, dynamic>> readPkmFileEndpoint(String filePath) async {
       throw ApiException('Invalid path: path is not safe');
     }
 
-    final targetFile = File(resolvedTarget);
+    final requestedFile = File(resolvedTarget);
 
-    if (!await targetFile.exists()) {
+    if (!await requestedFile.exists()) {
       throw ApiException('File not found: $filePath');
+    }
+
+    // A relative Markdown link can still cross a junction or symlink.
+    // Use the verified target for both stat and read, then return the
+    // original relative path for navigation.
+    final actualRoot = await Directory(resolvedRoot).resolveSymbolicLinks();
+    final targetFile = File(await requestedFile.resolveSymbolicLinks());
+    if (!p.isWithin(actualRoot, targetFile.path)) {
+      throw ApiException('Invalid document location');
     }
 
     // Check file size (max 10MB)
@@ -286,7 +295,7 @@ Future<Map<String, dynamic>> readPkmFileEndpoint(String filePath) async {
         // Check for invalid UTF-8
         if (content.contains('\uFFFD')) {
           // Replacement char present, likely binary
-          throw FormatException('Binary file detected');
+          throw const FormatException('Binary file detected');
         }
         isBinary = false;
       } catch (e) {
@@ -297,7 +306,7 @@ Future<Map<String, dynamic>> readPkmFileEndpoint(String filePath) async {
       }
 
       final relativePath =
-          FileSystemService.relativePkmPath(targetFile.path, root: pkmRoot);
+          FileSystemService.relativePkmPath(requestedFile.path, root: pkmRoot);
 
       return {
         'path': relativePath,

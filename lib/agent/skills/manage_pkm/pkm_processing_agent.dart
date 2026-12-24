@@ -24,10 +24,16 @@ class PkmProcessingException implements Exception {
 
   const PkmProcessingException._(this.code, [this.statusCode]);
 
-  static PkmProcessingException _provider(Object error) {
+  static const cancelled = PkmProcessingException._('cancelled');
+  static const invalidInput = PkmProcessingException._('invalid_input');
+  static const inputTooLong = PkmProcessingException._('input_too_long');
+  static const invalidTool = PkmProcessingException._('invalid_tool');
+  static const invalidProposal = PkmProcessingException._('invalid_proposal');
+
+  factory PkmProcessingException.provider(Object error) {
     if (error is PkmProcessingException) return error;
     if (error is DioException && error.type == DioExceptionType.cancel) {
-      return const PkmProcessingException._('cancelled');
+      return cancelled;
     }
     if (error is TimeoutException ||
         error is DioException &&
@@ -64,13 +70,13 @@ class PkmProcessingException implements Exception {
 
 /// One stateless tool response per source. Only the queue may commit a proposal.
 class PkmProcessingAgent {
-  const PkmProcessingAgent({PkmModelLoader loadModel = _chatModel})
+  const PkmProcessingAgent({PkmModelLoader loadModel = chatModel})
       : _loadModel = loadModel;
 
   final PkmModelLoader _loadModel;
 
   // Interactive PKM workers inherit this same model from the main chat.
-  static Future<({LLMClient client, ModelConfig modelConfig})> _chatModel() =>
+  static Future<({LLMClient client, ModelConfig modelConfig})> chatModel() =>
       UserStorage.getAgentLLMResources(AgentDefinitions.chatAgent,
           defaultClientKey: LLMConfig.defaultClientKey);
 
@@ -136,10 +142,10 @@ never a reason to skip. Do not reply in prose.''';
   Future<PkmProposal?> process(PkmSource source, Map<String, String> context,
       [int attempt = 0, CancelToken? cancel]) async {
     if (source.text.trim().isEmpty) {
-      throw const PkmProcessingException._('invalid_input');
+      throw PkmProcessingException.invalidInput;
     }
     if (source.text.length > 8500 || jsonEncode(context).length > 5500) {
-      throw const PkmProcessingException._('input_too_long');
+      throw PkmProcessingException.inputTooLong;
     }
     final payload = jsonEncode({
       'source': {
@@ -164,14 +170,14 @@ never a reason to skip. Do not reply in prose.''';
     });
     // Account for path names, title and JSON escape expansion as well.
     if (payload.length > 24000) {
-      throw const PkmProcessingException._('input_too_long');
+      throw PkmProcessingException.inputTooLong;
     }
 
     final ModelMessage answer;
     try {
       final model = await _loadModel();
       if (cancel?.isCancelled == true) {
-        throw const PkmProcessingException._('cancelled');
+        throw PkmProcessingException.cancelled;
       }
       answer = await model.client.generate(
         [SystemMessage(_instructions), UserMessage.text(payload)],
@@ -184,7 +190,7 @@ never a reason to skip. Do not reply in prose.''';
     } on InvalidModelConfigException {
       rethrow;
     } catch (e) {
-      throw PkmProcessingException._provider(e);
+      throw PkmProcessingException.provider(e);
     }
 
     if (answer.functionCalls.isEmpty) {
@@ -193,17 +199,17 @@ never a reason to skip. Do not reply in prose.''';
     if (answer.functionCalls.length != 1 ||
         const {'length', 'max_tokens', 'content_filter'}
             .contains(answer.stopReason?.toLowerCase())) {
-      throw const PkmProcessingException._('invalid_tool');
+      throw PkmProcessingException.invalidTool;
     }
     final call = answer.functionCalls.single;
     final Object? args;
     try {
       args = jsonDecode(call.arguments);
     } on FormatException {
-      throw const PkmProcessingException._('invalid_tool');
+      throw PkmProcessingException.invalidTool;
     }
     if (args is! Map<String, dynamic>) {
-      throw const PkmProcessingException._('invalid_tool');
+      throw PkmProcessingException.invalidTool;
     }
     if (call.name == _skip &&
         args.length == 1 &&
@@ -214,7 +220,7 @@ never a reason to skip. Do not reply in prose.''';
       return null;
     }
     if (call.name != _propose || args.length != 3) {
-      throw const PkmProcessingException._('invalid_tool');
+      throw PkmProcessingException.invalidTool;
     }
     final path = args['path'], insight = args['insight'];
     final rawBody = args['body'];
@@ -222,10 +228,10 @@ never a reason to skip. Do not reply in prose.''';
     if (path is! String ||
         !PkmStore.validPath(path, existing: context.containsKey(path)) ||
         body == null ||
-        !_validText(body, 2600) ||
+        !validText(body, 2600) ||
         insight is! String ||
-        !_validText(insight, 480)) {
-      throw const PkmProcessingException._('invalid_proposal');
+        !validText(insight, 480)) {
+      throw PkmProcessingException.invalidProposal;
     }
     return PkmProposal(path: path, body: body.trim(), insight: insight.trim());
   }
@@ -244,7 +250,7 @@ never a reason to skip. Do not reply in prose.''';
     return body.replaceAll(heading, '');
   }
 
-  static bool _validText(String value, int limit) {
+  static bool validText(String value, int limit) {
     if (value.length > limit ||
         value.trim().isEmpty ||
         !PkmStore.validContent(value)) {

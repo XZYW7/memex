@@ -6,9 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:memex/data/services/file_operation_service.dart';
 import 'package:memex/data/services/file_system_service.dart';
 import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:path/path.dart' as p;
 import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
+
+part 'pkm_structure_write.dart';
 
 const _maxFileSize = 10 * 1024 * 1024;
 const _roots = {'Projects', 'Areas', 'Resources', 'Archives'};
@@ -198,8 +201,15 @@ class PkmStore {
   // Two processing runs in the same app must not create different documents
   // for the same key. Invalidate a stale run's snapshot after a peer commits.
   static final _gate = Lock();
+  // Hold the same writer gate for the entire archive read, never for an AI
+  // call. A pre-existing interrupted transaction is backed up as-is, including
+  // its journal and original parent, without depending on successful recovery.
+  static Future<T> withStableSnapshot<T>(Future<T> Function() read) =>
+      _gate.synchronized(read);
+
   static int _generation = 0;
   int _seen = -1;
+  int _structureSeen = -1;
   final Map<String, _Document> _documents = {};
   final Map<String, String> _owner = {};
   final Set<String> _conflicts = {};
@@ -219,20 +229,30 @@ class PkmStore {
   Future<void> load({bool Function()? cancelled}) =>
       _gate.synchronized(() => _load(cancelled: cancelled));
 
-  Future<void> _load({bool Function()? cancelled}) async {
+  Future<void> _load(
+      {bool Function()? cancelled, Map<String, String>? structure}) async {
     _seen = -1;
+    _structureSeen = -1;
+    _excluded = 0;
     _documents.clear();
     _owner.clear();
     _conflicts.clear();
     _factIds.clear();
     if (cancelled?.call() == true) throw const PkmConflictException();
+    // Read-only chat lookups pass cancellation and never repair files.
+    if (cancelled == null) await _recoverStructure();
     if (await _directory(_root, create: false)) {
       final listing = await _fs.getRecentPkmFiles(_uid,
-          limit: 0x7fffffff, forceRefresh: true, strict: true);
+          limit: 0x7fffffff, forceRefresh: true, strict: structure == null);
       for (final file in listing) {
         if (cancelled?.call() == true) throw const PkmConflictException();
         final path = file['path'] as String;
         if (path.split('/').any((segment) => segment.startsWith('.'))) continue;
+        if (structure != null) {
+          await _scanStructureFile(path, structure);
+          if (!structure.containsKey(path)) _excluded++;
+          continue;
+        }
         if ((file['size'] as int) > _maxFileSize) {
           throw const PkmConflictException();
         }
@@ -240,10 +260,20 @@ class PkmStore {
         _record(path, await _index(text));
       }
     }
-    _seen = _generation;
+    if (structure == null) {
+      _seen = _generation;
+    } else {
+      final count = structure.length;
+      structure.removeWhere((path, _) => !_structureSafe(path));
+      _excluded += count - structure.length;
+      _structureSeen = _generation;
+    }
   }
 
   bool hasFact(String factId) => _factIds.contains(factId);
+  String? pathForSource(String key) => _owner[key];
+  int get structureExcluded => _excluded;
+  int _excluded = 0;
   String? revisionFor(String key) {
     if (_conflicts.contains(key)) throw const PkmConflictException();
     return _documents[_owner[key]]?.blocks[key]?.revision;
@@ -305,7 +335,10 @@ class PkmStore {
         .take(36);
     final ranked = <({String path, int score})>[];
     for (final entry in _documents.entries) {
-      if (!_allowed(entry.key)) continue;
+      if (!_allowed(entry.key) ||
+          entry.key.toLowerCase() == pkmNavigationPath.toLowerCase()) {
+        continue;
+      }
       final name = entry.key.toLowerCase();
       final preview = entry.value.preview.toLowerCase();
       int score = entry.value.excerpts.containsKey(source.key) ? 1000 : 0;
@@ -349,7 +382,9 @@ class PkmStore {
         final key = source.key;
         revisionFor(key);
         final path = _owner[key] ?? proposal.path;
-        if (!_allowed(proposal.path) || !_allowed(path)) {
+        if (!_allowed(proposal.path) ||
+            !_allowed(path) ||
+            path.toLowerCase() == pkmNavigationPath.toLowerCase()) {
           throw const FormatException('Invalid PKM path');
         }
         final block = _block(source, proposal);

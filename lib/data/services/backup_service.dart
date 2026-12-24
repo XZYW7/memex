@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:memex/data/services/pkm_processing/pkm_processing_service.dart';
+import 'package:memex/data/services/pkm_processing/pkm_store.dart';
 import 'package:memex/data/services/search_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -314,23 +315,25 @@ class BackupService {
     // 4. Write zip in a background isolate. Automatic path writes use temp +
     // rename in the same dir.
     onProgress?.call('Compressing...');
-    final archiveResult = await Isolate.run(
-      () => _writeBackupArchive(
-        workspacePath: workspacePath,
-        excludedWorkspaceRootPaths: [
-          path.join(workspacePath, 'Backups'),
-          if (outputDirectory != null) outputDirectory,
-        ],
-        dbPaths: possibleDbPaths,
-        dbName: dbName,
-        settingsBytes: utf8.encode(jsonEncode(settings)),
-        tempOutputPath: tempOutputPath,
-        createdAt: createdAt,
-        userId: userId,
-        appVersion: appVersion,
-        buildNumber: buildNumber,
-        flavor: AppFlavor.name,
-        platform: Platform.operatingSystem,
+    final archiveResult = await PkmStore.withStableSnapshot(
+      () => Isolate.run(
+        () => _writeBackupArchive(
+          workspacePath: workspacePath,
+          excludedWorkspaceRootPaths: [
+            path.join(workspacePath, 'Backups'),
+            if (outputDirectory != null) outputDirectory,
+          ],
+          dbPaths: possibleDbPaths,
+          dbName: dbName,
+          settingsBytes: utf8.encode(jsonEncode(settings)),
+          tempOutputPath: tempOutputPath,
+          createdAt: createdAt,
+          userId: userId,
+          appVersion: appVersion,
+          buildNumber: buildNumber,
+          flavor: AppFlavor.name,
+          platform: Platform.operatingSystem,
+        ),
       ),
     );
 
@@ -413,6 +416,9 @@ class BackupService {
       // Keep the queue paused until the owner re-enables it on this device.
       if (await UserStorage.pkmProcessingEnabled(restoredUserId)) {
         await UserStorage.setPkmProcessing(restoredUserId, false);
+      }
+      if (await UserStorage.pkmStructureEnabled(restoredUserId)) {
+        await UserStorage.setPkmStructure(restoredUserId, false);
       }
       await _restoreSettings(stagedRestore.settings, sourceUserId);
       if (restoredUserId != currentUserId) {

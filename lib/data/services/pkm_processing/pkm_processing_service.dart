@@ -1,14 +1,19 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:memex/data/services/file_system_service.dart';
 import 'package:memex/data/services/global_event_bus.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/domain/models/pkm_processing.dart';
+import 'package:memex/domain/models/pkm_structure.dart';
+import 'package:path/path.dart' as p;
 import 'package:memex/domain/models/system_event.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:synchronized/synchronized.dart';
 
 import 'pkm_engine.dart';
+import 'pkm_store.dart';
+import 'pkm_structure_engine.dart';
 
 /// Foreground coordinator. The source revisions in the workspace are the
 /// durable queue: after a restart the same scan only schedules missing work.
@@ -17,6 +22,7 @@ class PkmProcessingService {
   PkmProcessingService(
       {NotionDiaryService? diary,
       PkmWorker? worker,
+      this.structureWorker,
       FileSystemService? files,
       this.debounce = const Duration(seconds: 3)})
       : _diary = diary ?? NotionDiaryService.instance,
@@ -25,6 +31,16 @@ class PkmProcessingService {
 
   final NotionDiaryService _diary;
   final PkmWorker? _worker;
+  final StructureWorker? structureWorker;
+  final _structureEvents = StreamController<PkmStructureProgress>.broadcast();
+  PkmStructureProgress _structure = const PkmStructureProgress();
+  Stream<PkmStructureProgress> get structureChanges => _structureEvents.stream;
+  int _structureEpoch = 0;
+  void _report(PkmStructureProgress value) {
+    _structure = value;
+    _structureEvents.add(value);
+  }
+
   final FileSystemService? _files;
   final Duration debounce;
   final _events = StreamController<PkmProgress>.broadcast();
@@ -53,6 +69,7 @@ class PkmProcessingService {
     if (_owner != null) release();
     final generation = _epoch;
     final enabled = await UserStorage.pkmProcessingEnabled(uid);
+    final maintain = await UserStorage.pkmStructureEnabled(uid);
     if (generation != _epoch ||
         _restoring ||
         await UserStorage.getUserId() != uid) {
@@ -60,6 +77,7 @@ class PkmProcessingService {
     }
     _owner = uid;
     _progress = PkmProgress(enabled: enabled);
+    _structure = PkmStructureProgress(enabled: maintain);
     if (enabled) _watch();
   }
 
@@ -67,6 +85,132 @@ class PkmProcessingService {
         await _bind(uid);
         return _progress;
       });
+
+  Future<PkmStructureProgress> structureStatus(String uid) =>
+      _control.synchronized(() async {
+        await _bind(uid);
+        return _structure;
+      });
+
+  Future<bool> hasStructureIndex(String uid) async {
+    await structureStatus(uid);
+    final fs = _fs;
+    final file =
+        File(p.joinAll([fs.getPkmPath(uid), ...pkmNavigationPath.split('/')]));
+    return await FileSystemEntity.type(file.path, followLinks: false) ==
+            FileSystemEntityType.file &&
+        p.equals(await file.resolveSymbolicLinks(), file.absolute.path) &&
+        identical(_fs, fs) &&
+        uid == _owner &&
+        !_restoring;
+  }
+
+  Future<List<String>> structurePaths(String uid) async {
+    await structureStatus(uid);
+    final generation = _epoch, fs = _fs;
+    final notes = await PkmStore(fs, uid).structureSnapshot();
+    if (generation != _epoch ||
+        uid != _owner ||
+        !identical(_fs, fs) ||
+        await UserStorage.getUserId() != uid) {
+      throw StateError('Workspace changed');
+    }
+    return notes.keys.where((s) => s != pkmNavigationPath).toList()..sort();
+  }
+
+  Future<PkmStructureProgress> setStructureEnabled(String uid, bool enabled) =>
+      _control.synchronized(() async {
+        await _bind(uid);
+        final generation = _epoch;
+        if (enabled && !_progress.enabled) {
+          throw StateError('Processing is paused');
+        }
+        await UserStorage.setPkmStructure(uid, enabled);
+        if (_owner != uid || _epoch != generation) {
+          throw StateError('Workspace changed');
+        }
+        _structureEpoch++;
+        _report(PkmStructureProgress(enabled: enabled));
+        if (enabled && !_progress.running) {
+          _scheduleStructure(uid, automatic: true);
+        }
+        return _structure;
+      });
+
+  Future<PkmStructureProgress> stopStructure(String uid) =>
+      _control.synchronized(() async {
+        await _bind(uid);
+        final last = _structure;
+        if (!last.running) return last;
+        _structureEpoch++;
+        _report(PkmStructureProgress(
+            enabled: last.enabled,
+            total: last.total,
+            done: last.done,
+            skipped: last.skipped,
+            saved: last.saved,
+            created: last.created,
+            failed: last.failed,
+            protected: last.protected,
+            error: 'stopped'));
+        return _structure;
+      });
+
+  Future<PkmStructureProgress> organizeStructure(String uid, {String? path}) =>
+      _control.synchronized(() async {
+        await _bind(uid);
+        if (path != null &&
+            (!PkmStore.validPath(path, existing: true) ||
+                path == pkmNavigationPath)) {
+          throw ArgumentError('Invalid topic');
+        }
+        if (_progress.running || _structure.running) throw StateError('Busy');
+        _scheduleStructure(uid, automatic: false, path: path);
+        return _structure;
+      });
+
+  void _scheduleStructure(String uid, {required bool automatic, String? path}) {
+    final generation = ++_structureEpoch, fs = _fs;
+    _report(PkmStructureProgress(enabled: _structure.enabled, running: true));
+    unawaited(_queue.synchronized(() =>
+        _runStructure(uid, fs, generation, automatic: automatic, path: path)));
+  }
+
+  Future<void> _runStructure(String uid, FileSystemService fs, int generation,
+      {required bool automatic,
+      String? path,
+      Set<String> changed = const {}}) async {
+    bool stopped() =>
+        generation != _structureEpoch ||
+        uid != _owner ||
+        _restoring ||
+        !identical(_fs, fs) ||
+        (automatic && (!_progress.enabled || !_structure.enabled));
+    if (stopped()) return;
+    final enabled = _structure.enabled;
+    try {
+      if (await UserStorage.getUserId() != uid) {
+        if (!stopped()) release();
+        return;
+      }
+      if (stopped()) return;
+      await PkmStructureEngine(fs, uid, worker: structureWorker).run(
+          stopped: stopped,
+          automatic: automatic,
+          enabled: enabled,
+          path: path,
+          changed: changed,
+          onProgress: (s) {
+            if (!stopped()) _report(s);
+          });
+    } catch (e) {
+      if (!stopped()) {
+        _report(PkmStructureProgress(
+            enabled: enabled,
+            error: e is PkmConflictException ? 'conflict' : 'storage'));
+      }
+    }
+  }
 
   Future<PkmProgress> start(String uid) => _control.synchronized(() async {
         await _bind(uid);
@@ -97,6 +241,8 @@ class PkmProcessingService {
         final last = _progress;
         release();
         await UserStorage.setPkmProcessing(uid, false);
+        _report(PkmStructureProgress(
+            enabled: await UserStorage.pkmStructureEnabled(uid)));
         _owner = uid;
         _emit(PkmProgress(
             total: last.total,
@@ -194,7 +340,9 @@ class PkmProcessingService {
           if (!stopped()) release();
           return;
         }
-        await PkmEngine(fs, uid, worker: _worker).run(
+        final changed = <String>{};
+        final result = await PkmEngine(fs, uid, worker: _worker).run(
+            onSavedPath: changed.add,
             diaries: entries,
             stopped: stopped,
             incomplete: status.error != null || status.skipped > 0,
@@ -202,6 +350,16 @@ class PkmProcessingService {
             onProgress: (progress) {
               if (!stopped()) _emit(progress);
             });
+        if (!stopped() &&
+            _structure.enabled &&
+            !_structure.running &&
+            !const {'model', 'network', 'http', 'timeout', 'storage'}
+                .contains(result.error)) {
+          final serial = ++_structureEpoch;
+          _report(const PkmStructureProgress(enabled: true, running: true));
+          await _runStructure(uid, fs, serial,
+              automatic: true, changed: changed);
+        }
       } catch (e) {
         if (!stopped()) {
           _emit(PkmProgress(
@@ -220,6 +378,8 @@ class PkmProcessingService {
 
   void release() {
     _epoch++;
+    _structureEpoch++;
+    _report(const PkmStructureProgress());
     _pending = false;
     _timer?.cancel();
     _lastRun = null;

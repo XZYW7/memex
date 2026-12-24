@@ -1,7 +1,8 @@
 /// Integrity metadata belongs in workspace files only. Retain the visible
 /// source links and existing fact markers used by the reader and search.
-String visiblePkmText(String text) => text.contains('memex-pkm:')
-    ? text.replaceAll(RegExp(r'<!--\s*/?memex-pkm:[^\r\n]*?-->'), '')
+String visiblePkmText(String text) => text.contains('memex-')
+    ? text.replaceAll(
+        RegExp(r'<!--\s*/?memex-(?:pkm|outline|navigation):[^\r\n]*?-->'), '')
     : text;
 
 // Direct sources remain traceable after a manual edit. Ordinary Notion links

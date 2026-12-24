@@ -140,15 +140,43 @@ void main() {
     );
   });
 
+  test('an interrupted structure transaction can still be backed up intact',
+      () async {
+    const uid = 'backup-service-user';
+    final root = FileSystemService.instance.getWorkspacePath(uid);
+    const files = {
+      '_System/pkm-structure-pending-v1.json': '{"unreadable":"transaction"}',
+      'PKM/Areas/Original.md': 'original unmodified note',
+      'PKM/Areas/Child.md': 'pending child',
+    };
+    for (final entry in files.entries) {
+      final file = File(p.join(root, entry.key));
+      await file.create(recursive: true);
+      await file.writeAsString(entry.value);
+    }
+    final snapshot = await BackupService.createBackup(
+      outputDirectory: p.join(tempDir.path, 'Snapshots'),
+    );
+    final archive =
+        ZipDecoder().decodeBytes(await File(snapshot).readAsBytes());
+    for (final entry in files.entries) {
+      expect(utf8.decode(archive.findFile('workspace/${entry.key}')!.content),
+          entry.value);
+      expect(await File(p.join(root, entry.key)).readAsString(), entry.value);
+    }
+  });
+
   test('a restore pauses a previously enabled local PKM queue', () async {
     const uid = 'backup-service-user';
     await UserStorage.setPkmProcessing(uid, true);
+    await UserStorage.setPkmStructure(uid, true);
     final snapshot = await BackupService.createBackup(
       outputDirectory: p.join(tempDir.path, 'Snapshots'),
     );
     expect(await BackupService.restoreBackup(snapshot), isTrue);
     expect(await UserStorage.usesPkmQueue(uid), isTrue);
     expect(await UserStorage.pkmProcessingEnabled(uid), isFalse);
+    expect(await UserStorage.pkmStructureEnabled(uid), isFalse);
   });
 
   test('createBackup excludes device-local notification prompt state',

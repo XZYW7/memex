@@ -41,6 +41,15 @@ enum StorageLocation {
 /// User storage: userId persistence and per-user workspace storage preference.
 class UserStorage {
   static const _pkmProcessingPrefix = 'device.pkmProcessing.';
+  static const _structurePrefix = 'device.pkmStructure.';
+  static Future<bool> pkmStructureEnabled(String uid) async =>
+      (await sharedPrefs()).getBool('$_structurePrefix$uid') == true;
+
+  static Future<void> setPkmStructure(String uid, bool enabled) async {
+    if (!await (await sharedPrefs()).setBool('$_structurePrefix$uid', enabled)) {
+      throw StateError('Unable to persist structure setting');
+    }
+  }
   // A paused queue still owns capture filing. Do not fall back to the
   // independent chat worker until the user's settings are actually reset.
   static Future<bool> usesPkmQueue(String uid) async =>
@@ -148,6 +157,7 @@ class UserStorage {
     _libraryHiddenPrefix,
     _libraryVisitsPrefix,
     _pkmProcessingPrefix,
+    _structurePrefix,
   ];
 
   /// With no account ID, every account-scoped preference is excluded.
@@ -374,6 +384,7 @@ class UserStorage {
   /// app from explaining the permission on the new device.
   static bool isDeviceLocalPreferenceKey(String key) {
     return key.startsWith(_pkmProcessingPrefix) ||
+        key.startsWith(_structurePrefix) ||
         key.startsWith(_keyMemexAgentNotificationPermissionPromptedPrefix);
   }
 
