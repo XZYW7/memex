@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
@@ -23,6 +24,9 @@ import 'package:memex/data/services/event_bus_service.dart';
 import 'package:memex/ui/core/cards/card_action_notification.dart';
 import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/ui/timeline/view_models/timeline_viewmodel.dart';
+import 'package:memex/ui/timeline/widgets/diary_timeline_entry.dart';
+import 'package:memex/ui/settings/view_models/notion_diary_viewmodel.dart';
+import 'package:memex/ui/settings/widgets/notion_diary_screen.dart';
 import 'package:memex/ui/timeline/widgets/timeline_card_detail_screen.dart';
 import 'package:memex/ui/timeline/widgets/timeline_model_config_banner.dart';
 import 'package:memex/ui/settings/widgets/personal_center_screen.dart';
@@ -93,7 +97,8 @@ class TimelineScreenState extends State<TimelineScreen> {
   @override
   void initState() {
     super.initState();
-    _pageController = PageController();
+    _currentPageIndex = widget.viewModel.activePage;
+    _pageController = PageController(initialPage: _currentPageIndex);
     _scrollController.addListener(_onScroll);
     EventBusService.instance.addHandler(
       EventBusMessageType.profileUpdated,
@@ -185,46 +190,26 @@ class TimelineScreenState extends State<TimelineScreen> {
 
   void _onScroll() {
     final vm = widget.viewModel;
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent * 0.8) {
-      if (!vm.isLoading && vm.hasMore) {
-        vm.loadMore();
-      }
+    if (!vm.moreCards ||
+        vm.isLoading ||
+        vm.load.running ||
+        _scrollController.positions.length != 1) {
+      return;
+    }
+    final position = _scrollController.position;
+    if (position.pixels >= position.maxScrollExtent * 0.8) {
+      unawaited(vm.loadMore());
     }
   }
 
-  /// Get the total number of tab pages: All(0) + Insight(1) + user tags(2..)
-  int _totalPageCount(TimelineViewModel vm) => 2 + vm.tags.length;
-
-  /// Convert a page index to the corresponding filter string.
-  String _pageIndexToFilter(int index, TimelineViewModel vm) {
-    if (index == 0) return 'all';
-    if (index == 1) return 'insight';
-    return vm.tags[index - 2].name;
-  }
-
-  /// Convert the current active filter to a page index.
-  int _filterToPageIndex(TimelineViewModel vm) {
-    if (vm.viewMode == TimelineViewMode.insight) return 1;
-    if (vm.activeFilter == 'all') return 0;
-    final idx = vm.tags.indexWhere((t) => t.name == vm.activeFilter);
-    return idx >= 0 ? idx + 2 : 0;
-  }
-
-  /// Called when user swipes to a new page.
+  /// Chips, gestures and routes share the same page mapping.
   void _onPageChanged(int index, TimelineViewModel vm) {
     if (index == _currentPageIndex) return;
-    _currentPageIndex = index;
-    final filter = _pageIndexToFilter(index, vm);
-    if (index == 1) {
+    setState(() => _currentPageIndex = index);
+    if (index == vm.insightPage) {
       unawaited(widget.insightViewModel.ensureLoaded());
-      vm.setViewMode(TimelineViewMode.insight);
-      vm.setActiveFilter('insight');
-    } else {
-      vm.setViewMode(TimelineViewMode.timeline);
-      vm.setActiveFilter(filter);
-      vm.loadCards(refresh: true);
     }
+    vm.selectPage(index);
     _scrollTagIntoView(index, vm);
   }
 
@@ -430,8 +415,9 @@ class TimelineScreenState extends State<TimelineScreen> {
         const SizedBox(height: 16),
         Expanded(
           child: ListenableBuilder(
-            listenable:
-                Listenable.merge([widget.viewModel, widget.viewModel.load]),
+            listenable: Listenable.merge([
+              widget.viewModel, widget.viewModel.load, widget.viewModel.diaryFeed,
+            ]),
             builder: (context, _) {
               final vm = widget.viewModel;
               return Column(
@@ -589,22 +575,7 @@ class TimelineScreenState extends State<TimelineScreen> {
                   final action = notification.action;
                   if (action['action'] == 'filter_tag' &&
                       action['tag'] != null) {
-                    vm.setActiveFilter(action['tag'] as String);
-                    vm.setViewMode(action['tag'] == 'insight'
-                        ? TimelineViewMode.insight
-                        : TimelineViewMode.timeline);
-                    if (action['tag'] == 'insight') {
-                      unawaited(widget.insightViewModel.ensureLoaded());
-                    }
-                    final toastContext = context;
-                    vm.loadCards(refresh: true).catchError((e) {
-                      if (toastContext.mounted) {
-                        ToastHelper.showError(toastContext, e);
-                      }
-                    });
-                    // Also sync PageView
-                    final pageIdx = _filterToPageIndex(vm);
-                    _jumpToPage(pageIdx);
+                    _filterByTag(vm, action['tag'] as String);
                     return true;
                   } else if (action['action'] == 'navigate_to_card' &&
                       action['card_id'] != null) {
@@ -628,20 +599,21 @@ class TimelineScreenState extends State<TimelineScreen> {
                 },
                 child: PageView.builder(
                   controller: _pageController,
-                  itemCount: _totalPageCount(vm),
+                  itemCount: vm.pageCount,
                   onPageChanged: (index) => _onPageChanged(index, vm),
                   itemBuilder: (context, index) {
-                    if (index == 1) {
+                    if (index == vm.insightPage) {
                       // Insight page
                       return _DeferredActivePage(
-                        isActive: _currentPageIndex == 1,
+                        isActive: _currentPageIndex == vm.insightPage,
                         builder: (_) => InsightScreen(
                           isEmbedded: true,
                           viewModel: widget.insightViewModel,
                         ),
                       );
                     }
-                    // Timeline page (All or filtered by tag)
+                    // Only the active list may own the vertical controller.
+                    if (index != _currentPageIndex) return const SizedBox.shrink();
                     return _buildTimelineBody(vm);
                   },
                 ),
@@ -668,73 +640,90 @@ class TimelineScreenState extends State<TimelineScreen> {
     );
   }
 
-  Widget _buildTimelineBody(TimelineViewModel vm) {
-    if ((vm.isLoading || vm.load.running) && vm.cards.isEmpty) {
-      return const Center(child: AgentLogoLoading(size: 72));
+  void _filterByTag(TimelineViewModel vm, String tag) {
+    vm.setActiveFilter(tag);
+    vm.setViewMode(tag == 'insight'
+        ? TimelineViewMode.insight
+        : TimelineViewMode.timeline);
+    if (tag == 'insight') {
+      unawaited(widget.insightViewModel.ensureLoaded());
+    } else {
+      unawaited(vm.loadCards(refresh: true));
     }
-
-    return _buildTimelineContent(vm);
+    _jumpToPage(vm.activePage);
   }
 
-  Widget _buildTimelineContent(TimelineViewModel vm) {
-    if (vm.errorMessage != null) {
+  Future<void> _refreshFeed(TimelineViewModel vm) async {
+    await vm.refreshFeed();
+    if (mounted) widget.onRefreshAction?.call();
+  }
+
+  Future<void> _openDiarySettings() async {
+    final settings = NotionDiaryViewModel(router: MemexRouter());
+    try {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => NotionDiaryScreen(viewModel: settings),
+      ));
+    } finally {
+      settings.dispose();
+    }
+  }
+
+  Widget _buildTimelineBody(TimelineViewModel vm) {
+    final entries = vm.rows;
+    final l = UserStorage.l10n;
+    final feed = vm.diaryFeed?.snapshot;
+    final cardError = vm.diaryOnly ? null : vm.errorMessage;
+    if (!vm.diaryOnly && entries.isEmpty && (vm.isLoading || vm.load.running)) {
+      return const Center(child: AgentLogoLoading(size: 72));
+    }
+    if (vm.diaryOnly && entries.isEmpty && feed != null) {
+      final message = feed.error != null
+          ? l.diaryError(feed.error!)
+          : feed.busy
+              ? l.diaryUpdating
+              : feed.connected ? l.diaryEmpty : l.diaryBrowseHint;
       return RefreshIndicator(
-        onRefresh: () async {
-          await vm.refresh();
-          widget.onRefreshAction?.call();
-        },
-        child: SingleChildScrollView(
+        onRefresh: () => _refreshFeed(vm),
+        child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.7,
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.wifi_off,
-                      size: 48, color: Color(0xFF94A3B8)),
-                  const SizedBox(height: 12),
-                  Text(
-                    vm.errorMessage!,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Color(0xFF94A3B8),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => vm.loadCards(refresh: true),
-                    child: Text(UserStorage.l10n.reload),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          padding: const EdgeInsets.fromLTRB(32, 76, 32, 160),
+          children: [
+            const Icon(Icons.menu_book_outlined, size: 40, color: Color(0xFF64748B)),
+            const SizedBox(height: 16),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            if (feed.busy)
+              const Center(child: CircularProgressIndicator())
+            else
+              TextButton(onPressed: _openDiarySettings, child: Text(l.diarySettings)),
+          ],
+        ),
+      );
+    }
+    if (cardError != null && entries.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: () => _refreshFeed(vm),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(32, 76, 32, 160),
+          children: [
+            const Icon(Icons.wifi_off, size: 48, color: Color(0xFF94A3B8)),
+            const SizedBox(height: 12),
+            Text(cardError, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            Center(child: ElevatedButton(
+              onPressed: () => vm.loadCards(refresh: true),
+              child: Text(l.reload),
+            )),
+          ],
         ),
       );
     }
 
-    if (!AppDatabase.isInitialized) {
-      return _buildTimelineList(vm);
-    }
-
-    if (vm.cards.isEmpty && (vm.isLoading || vm.load.running)) {
-      return const Center(child: AgentLogoLoading(size: 72));
-    }
-    return _buildTimelineList(vm);
-  }
-
-  Widget _buildTimelineList(
-    TimelineViewModel vm,
-  ) {
-    final entries = _buildTimelineFeedEntries(vm);
-
     if (entries.isEmpty) {
       return RefreshIndicator(
-        onRefresh: () async {
-          await vm.refresh();
-          widget.onRefreshAction?.call();
-        },
+        onRefresh: () => _refreshFeed(vm),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           child: SizedBox(
@@ -775,103 +764,110 @@ class TimelineScreenState extends State<TimelineScreen> {
       );
     }
 
+    final diaryNotice = vm.diaryOnly && feed != null
+        ? feed.error != null
+            ? l.diaryError(feed.error!)
+            : feed.busy
+                ? l.diaryUpdating
+                : feed.skipped > 0 ? l.diarySkipped(feed.skipped) : null
+        : null;
+    final notice = diaryNotice ?? cardError;
+    final offset = notice == null ? 0 : 1;
     return RefreshIndicator(
-      onRefresh: () async {
-        await vm.refresh();
-        widget.onRefreshAction?.call();
-      },
+      onRefresh: () => _refreshFeed(vm),
       child: ListView.builder(
+        key: PageStorageKey('timeline-feed-${vm.activePage}-${vm.activeFilter}'),
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 220),
-        cacheExtent: 400,
-        itemCount: entries.length + (vm.hasMore ? 1 : 0),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(400),
+        itemCount: offset + entries.length + (vm.moreCards ? 1 : 0),
         itemBuilder: (context, index) {
-          if (index >= entries.length) {
+          if (index == 0 && notice != null) {
+            return TextButton(
+              onPressed: vm.diaryOnly ? _openDiarySettings : () => _refreshFeed(vm),
+              child: Text(notice),
+            );
+          }
+          final i = index - offset;
+          if (i >= entries.length) {
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(child: CircularProgressIndicator()),
             );
           }
 
-          final entry = entries[index];
+          final entry = entries[i];
           final card = entry.card;
-          final isDemoTarget = DemoService.instance.isDemoTargetCardId(card.id);
+          final diary = entry.diary;
+          if (diary != null) {
+            return DiaryTimelineEntry(
+              key: ValueKey(diary.session),
+              item: diary,
+              viewModel: vm.diaryFeed!,
+              onOpenImportedCard: card == null ? null : () => _openCard(vm, card),
+            );
+          }
+          final native = card!;
           return TimelineEntryItem(
-            key: ValueKey(card.id),
-            card: card,
-            isDemoTarget: isDemoTarget,
-            attachments: vm.attachments[card.id] ?? const [],
-            onTap: () async {
-              final isDemoTapCardStep = isDemoTarget &&
-                  DemoService.instance.currentStep == DemoStep.tapCard;
-              if (isDemoTapCardStep) {
-                DemoService.instance.suspendOverlay();
-              }
-              final Object? result;
-              var shouldAdvanceDemo = false;
-              try {
-                result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => TimelineCardDetailScreen(
-                      cardId: card.id,
-                      showDemoHint: isDemoTapCardStep,
-                    ),
-                  ),
-                );
-                shouldAdvanceDemo = isDemoTapCardStep;
-              } finally {
-                if (isDemoTapCardStep && !shouldAdvanceDemo) {
-                  DemoService.instance.resumeOverlay();
-                }
-              }
-              if (!mounted) {
-                if (isDemoTapCardStep) {
-                  DemoService.instance.resumeOverlay();
-                }
-                return;
-              }
-
-              // Advance demo AFTER returning from detail screen so the
-              // knowledgeTab spotlight measures the correct position.
-              if (shouldAdvanceDemo) {
-                DemoService.instance.tryAdvance(DemoStep.tapCard);
-                DemoService.instance.resumeOverlay();
-              }
-
-              if (result == true) {
-                vm.loadCards(refresh: true);
-              } else if (result is Map &&
-                  result['action'] == 'filter_tag' &&
-                  result['tag'] != null) {
-                vm.setActiveFilter(result['tag'] as String);
-                vm.loadCards(refresh: true);
-              }
-            },
+            key: ValueKey(native.id),
+            card: native,
+            isDemoTarget: DemoService.instance.isDemoTargetCardId(native.id),
+            attachments: vm.attachments[native.id] ?? const [],
+            onTap: () => _openCard(vm, native),
           );
         },
       ),
     );
   }
 
-  List<_TimelineFeedEntry> _buildTimelineFeedEntries(
-    TimelineViewModel vm,
-  ) {
-    final entries = <_TimelineFeedEntry>[
-      for (var i = 0; i < vm.cards.length; i++)
-        _TimelineFeedEntry(card: vm.cards[i]),
-    ];
-    return entries;
+  Future<void> _openCard(TimelineViewModel vm, TimelineCardModel card) async {
+    final isDemoTarget = DemoService.instance.isDemoTargetCardId(card.id);
+    final isDemoTapCardStep = isDemoTarget &&
+        DemoService.instance.currentStep == DemoStep.tapCard;
+    if (isDemoTapCardStep) {
+      DemoService.instance.suspendOverlay();
+    }
+    final Object? result;
+    var shouldAdvanceDemo = false;
+    try {
+      result = await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => TimelineCardDetailScreen(
+            cardId: card.id,
+            showDemoHint: isDemoTapCardStep,
+          ),
+        ),
+      );
+      shouldAdvanceDemo = isDemoTapCardStep;
+    } finally {
+      if (isDemoTapCardStep && !shouldAdvanceDemo) {
+        DemoService.instance.resumeOverlay();
+      }
+    }
+    if (!mounted) {
+      if (isDemoTapCardStep) {
+        DemoService.instance.resumeOverlay();
+      }
+      return;
+    }
+
+    // Advance demo AFTER returning from detail screen so the
+    // knowledgeTab spotlight measures the correct position.
+    if (shouldAdvanceDemo) {
+      DemoService.instance.tryAdvance(DemoStep.tapCard);
+      DemoService.instance.resumeOverlay();
+    }
+
+    if (result == true) {
+      vm.loadCards(refresh: true);
+    } else if (result is Map &&
+        result['action'] == 'filter_tag' &&
+        result['tag'] != null) {
+      _filterByTag(vm, result['tag'] as String);
+    }
   }
-}
-
-class _TimelineFeedEntry {
-  const _TimelineFeedEntry({
-    required this.card,
-  });
-
-  final TimelineCardModel card;
 }
 
 /// Horizontal page/filter navigation for Timeline.
@@ -892,61 +888,40 @@ class TimelineFilterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final userTags = viewModel.tags;
-    final totalCount = 2 + userTags.length;
-
+    final l = UserStorage.l10n;
     return ListView.separated(
       controller: scrollController,
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsetsDirectional.only(start: 20, end: 20),
-      itemCount: totalCount,
+      itemCount: viewModel.pageCount,
       separatorBuilder: (_, __) => const SizedBox(width: 10),
       itemBuilder: (context, index) {
-        if (index == 0) {
-          return _buildTagChip(
-            label: UserStorage.l10n.timelineFilterAll,
-            isSelected: viewModel.activeFilter == 'all' &&
-                viewModel.viewMode == TimelineViewMode.timeline,
-            onTap: () {
-              viewModel.setViewMode(TimelineViewMode.timeline);
-              viewModel.setActiveFilter('all');
-              viewModel.loadCards(refresh: true);
-              onPageSelected(0);
-            },
-          );
-        }
-
-        if (index == 1) {
-          final chip = _buildTagChip(
-            label: UserStorage.l10n.insights,
-            isSelected: viewModel.viewMode == TimelineViewMode.insight,
-            onTap: () {
-              onPageSelected(1);
-              viewModel.setViewMode(TimelineViewMode.insight);
-              viewModel.setActiveFilter('insight');
-              onInsightSelected();
-            },
-          );
-          if (DemoService.instance.isActive) {
-            return KeyedSubtree(
-              key: DemoService.instance.insightTabKey,
-              child: chip,
-            );
-          }
-          return chip;
-        }
-
-        final tag = userTags[index - 2];
-        return _buildTagChip(
-          label: tag.name,
-          isSelected: viewModel.activeFilter == tag.name &&
-              viewModel.viewMode == TimelineViewMode.timeline,
+        final insight = index == viewModel.insightPage;
+        final label = insight
+            ? l.insights
+            : index > viewModel.insightPage
+                ? userTags[index - viewModel.insightPage - 1].name
+                : switch (TimelineFeedMode.values[index]) {
+                    TimelineFeedMode.all => l.timelineFilterAll,
+                    TimelineFeedMode.diary => l.diaryTab,
+                    TimelineFeedMode.cards => l.cardsTab,
+                  };
+        final chip = _buildTagChip(
+          label: label,
+          isSelected: index == viewModel.activePage,
           onTap: () {
-            viewModel.setViewMode(TimelineViewMode.timeline);
-            viewModel.setActiveFilter(tag.name);
-            viewModel.loadCards(refresh: true);
+            viewModel.selectPage(index);
             onPageSelected(index);
+            if (insight) onInsightSelected();
           },
         );
+        if (insight && DemoService.instance.isActive) {
+          return KeyedSubtree(
+            key: DemoService.instance.insightTabKey,
+            child: chip,
+          );
+        }
+        return chip;
       },
     );
   }

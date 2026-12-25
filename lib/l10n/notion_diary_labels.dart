@@ -4,6 +4,11 @@ extension NotionDiaryLabels on AppLocalizations {
   bool get _zh => localeName.startsWith('zh');
 
   String get diaryTitle => _zh ? 'Notion 日记' : 'Notion diary';
+  String get diaryTab => _zh ? '日记' : 'Diary';
+  String get cardsTab => _zh ? '卡片' : 'Cards';
+  String get diaryBrowseHint => _zh
+      ? '连接 Notion 后，这台设备上的日记会按日期显示在首页。'
+      : 'Connect Notion to see your entries by date on this device.';
   String get diaryAudit => _zh ? '旧日记与 PKM 检查' : 'Check old diaries and PKM';
   String get diaryAuditHint => _zh
       ? '只读检查本机卡片、日记缓存和知识库，无需导出。'
@@ -36,8 +41,8 @@ extension NotionDiaryLabels on AppLocalizations {
       ? '只查署名「七」的日记，写入前会单独确认'
       : 'Only entries signed 七. Shared saves require confirmation.';
   String get diaryPrivacy => _zh
-      ? '日记在本机加密缓存，不会写入时间线卡片。提问时，相关片段会发给聊天模型。开启知识库自动整理后，新增和修改的日记正文也会发给模型，整理结果存入本机知识库。'
-      : 'Entries are cached encrypted on this device without creating timeline cards. Related excerpts are sent to your chat model when you ask. Auto-organization also sends new or edited entries to the model and saves the results in your local notes.';
+      ? '日记在本机加密缓存，首页会显示正文预览，不会新建卡片。提问时，相关片段会发给聊天模型。开启知识库自动整理后，新增和修改的日记正文也会发给模型，整理结果存入本机知识库。'
+      : 'Entries are cached encrypted on this device and previewed on the timeline without creating cards. Related excerpts are sent to your chat model when you ask. Auto-organization also sends new or edited entries to the model and saves the results in your local notes.';
   String get diaryConnect => _zh ? '连接并自动更新' : 'Connect and auto-update';
   String get diaryReconnect => _zh ? '重新连接' : 'Reconnect';
   String get diaryReplace => _zh
@@ -51,8 +56,8 @@ extension NotionDiaryLabels on AppLocalizations {
   String get diaryAuto => _zh ? '已开启自动更新' : 'Auto-update enabled';
   String get diaryNeedsAttention => _zh ? '请检查日记连接' : 'Check your connection';
   String get diaryWhen => _zh
-      ? '打开或返回 Memex 时会自动检查更新。已缓存的日记可直接用于聊天。'
-      : 'Memex checks for updates when you open or return to it. Cached entries are available in chat.';
+      ? '打开或返回 Memex 时会自动检查更新。缓存的日记可在首页浏览，也可以在聊天中查阅。'
+      : 'Memex checks for updates when you open or return to it. Browse cached entries on the timeline or ask about them in chat.';
   String diaryReady(int ready, int total) => _zh
       ? '可查阅 $ready 篇，共 $total 篇'
       : '$ready of $total entries available in chat';

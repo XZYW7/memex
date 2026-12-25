@@ -10,12 +10,16 @@ import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/data/services/event_bus_service.dart';
 import 'package:memex/data/services/card_attachment_service.dart';
 import 'package:memex/ui/card_attachments/card_attachment_data.dart';
+import 'package:memex/ui/timeline/view_models/diary_feed_viewmodel.dart';
+import 'package:memex/ui/timeline/view_models/timeline_feed.dart';
 import 'package:memex/utils/logger.dart';
 import 'package:memex/utils/result.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:memex/utils/command.dart';
 
 enum TimelineViewMode { timeline, insight }
+
+enum TimelineFeedMode { all, diary, cards }
 
 typedef TimelineCardsFetcher =
     Future<Result<List<TimelineCardModel>>> Function({
@@ -108,6 +112,9 @@ class TimelineViewModel extends ChangeNotifier {
     Duration auxiliaryQueryTimeout = defaultAuxiliaryQueryTimeout,
     bool autoLoad = true,
   }) : this._(
+         diaryFeed: router.supportsDiaryFeed
+             ? DiaryFeedViewModel(router: router)
+             : null,
          fetchTimelineCards:
              fetchTimelineCards ??
              (({
@@ -139,6 +146,7 @@ class TimelineViewModel extends ChangeNotifier {
 
   @visibleForTesting
   factory TimelineViewModel.forTest({
+    DiaryFeedViewModel? diaryFeed,
     TimelineCardsFetcher? fetchTimelineCards,
     TimelineTagsFetcher? fetchTags,
     TimelineAttachmentFetcher? fetchAttachmentForCard,
@@ -150,6 +158,7 @@ class TimelineViewModel extends ChangeNotifier {
     final perCard =
         fetchAttachmentForCard ?? (_) async => const <CardAttachmentData>[];
     return TimelineViewModel._(
+      diaryFeed: diaryFeed,
       fetchTimelineCards:
           fetchTimelineCards ??
           ({
@@ -178,6 +187,7 @@ class TimelineViewModel extends ChangeNotifier {
   }
 
   TimelineViewModel._({
+    required this.diaryFeed,
     required TimelineCardsFetcher fetchTimelineCards,
     required TimelineTagsFetcher fetchTags,
     required TimelineAttachmentFetcher fetchAttachmentForCard,
@@ -198,6 +208,7 @@ class TimelineViewModel extends ChangeNotifier {
   }
 
   final Logger _logger = getLogger('TimelineViewModel');
+  final DiaryFeedViewModel? diaryFeed;
   final TimelineCardsFetcher _fetchTimelineCards;
   final TimelineTagsFetcher _fetchTags;
   final TimelineAttachmentFetcher _fetchAttachmentForCard;
@@ -231,6 +242,61 @@ class TimelineViewModel extends ChangeNotifier {
   // View mode state
   TimelineViewMode viewMode = TimelineViewMode.timeline;
   String activeFilter = 'all';
+  TimelineFeedMode feedMode = TimelineFeedMode.all;
+  int get insightPage => diaryFeed == null ? 1 : 3;
+  int get pageCount => insightPage + 1 + tags.length;
+  bool get diaryOnly => feedMode == TimelineFeedMode.diary;
+  bool get showsDiaries =>
+      diaryFeed != null &&
+      activeFilter == 'all' &&
+      feedMode != TimelineFeedMode.cards;
+  bool get moreCards => !diaryOnly && hasMore && errorMessage == null;
+
+  List<TimelineFeedRow> get rows => timelineRows(
+        cards: diaryOnly ? const [] : cards,
+        diaries: showsDiaries ? diaryFeed!.items : const [],
+        hasMoreCards: moreCards,
+      );
+
+  int get activePage {
+    if (viewMode == TimelineViewMode.insight) return insightPage;
+    if (activeFilter == 'all') return feedMode.index;
+    final i = tags.indexWhere((tag) => tag.name == activeFilter);
+    return i < 0 ? 0 : insightPage + 1 + i;
+  }
+
+  void selectPage(int index) {
+    if (index < 0 || index >= pageCount) return;
+    if (index == insightPage) {
+      setViewMode(TimelineViewMode.insight);
+      setActiveFilter('insight');
+    } else if (index < insightPage) {
+      setFeedMode(TimelineFeedMode.values[index]);
+    } else {
+      setViewMode(TimelineViewMode.timeline);
+      setActiveFilter(tags[index - insightPage - 1].name);
+      unawaited(loadCards(refresh: true));
+    }
+  }
+
+  void setFeedMode(TimelineFeedMode mode) {
+    if (diaryFeed == null && mode != TimelineFeedMode.all) return;
+    final reload = activeFilter != 'all';
+    setViewMode(TimelineViewMode.timeline);
+    if (reload) setActiveFilter('all');
+    if (feedMode != mode) {
+      feedMode = mode;
+      notifyListeners();
+    }
+    if (reload) unawaited(loadCards(refresh: true));
+  }
+
+  Future<void> refreshFeed() async {
+    await Future.wait([
+      if (!diaryOnly) refresh(),
+      if (showsDiaries) diaryFeed!.refresh(sync: true),
+    ]);
+  }
 
   Timer? _pollingTimer;
   bool _eventBusSetup = false;
@@ -290,6 +356,7 @@ class TimelineViewModel extends ChangeNotifier {
 
   /// Call once after construction to register event bus (initial data via [load]).
   void init() {
+    diaryFeed?.init();
     _setupEventBus();
     fetchTags();
   }
@@ -545,7 +612,12 @@ class TimelineViewModel extends ChangeNotifier {
   }
 
   void setActiveFilter(String tag) {
-    if (activeFilter == tag) return;
+    final wasFiltered = feedMode != TimelineFeedMode.all;
+    feedMode = TimelineFeedMode.all;
+    if (activeFilter == tag) {
+      if (wasFiltered) notifyListeners();
+      return;
+    }
     _loadGeneration++;
     _visibleLoadGeneration = null;
     activeFilter = tag;
@@ -694,6 +766,7 @@ class TimelineViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    diaryFeed?.dispose();
     _loadGeneration++;
     _visibleLoadGeneration = null;
     _tagsRefreshTimer?.cancel();

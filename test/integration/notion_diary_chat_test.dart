@@ -17,6 +17,7 @@ import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/notion_reader.dart';
 import 'package:memex/domain/models/diary_draft.dart';
+import 'package:memex/domain/models/diary_feed.dart';
 import 'package:path/path.dart' as p;
 
 const _user = 'diary-owner';
@@ -29,6 +30,96 @@ const _token = 'synthetic-notion-token';
 const _question = '2026年1月2日我在日记里写了什么？';
 
 void main() {
+  test('offline home feed checks managed sections without recovery or writes',
+      () async {
+    final temp = await Directory.systemTemp.createTemp('memex-home-pkm-');
+    final files = FileSystemService.detached(dataRoot: temp.path);
+    final entries = <DiaryEntry>[
+      for (final day in ['22', '21', '20', '19'])
+        (
+          page: DiaryPage(
+            id: day.padLeft(32, 'a'),
+            date: '2026-12-$day',
+            title: '202612$day-七',
+            parentId: _shared,
+            edited: '',
+            shared: true,
+          ),
+          text: '散步 $day https://example.com/photo?token=new',
+        )
+    ];
+    final vault = _MemoryVault();
+    var readers = 0;
+    final service = NotionDiaryService(
+      files: files,
+      user: () async => _user,
+      vault: vault,
+      cache: (uid, config) async =>
+          DiaryCache(p.join(temp.path, 'diary', uid), config.cacheKey),
+      reader: (_) {
+        readers++;
+        return _SharedArchive(entries);
+      },
+    );
+    addTearDown(() async {
+      service.release();
+      await temp.delete(recursive: true);
+    });
+    await service.connect(_user, token: _token, personal: '', shared: _shared);
+    await service.waitForRefresh();
+    service.release(); // cold start, only the encrypted cache is available
+    final store = PkmStore(files, _user);
+    await store.load();
+    const path = 'Areas/散步.md';
+    for (final entry in entries.take(3)) {
+      final day = entry.page.date;
+      final original = day.endsWith('21')
+          ? '旧版日记'
+          : entry.text.replaceFirst('token=new', 'token=old');
+      await store.apply(diarySource((page: entry.page, text: original))!,
+          PkmProposal(path: path, body: '活动 $day', insight: ''));
+    }
+    final file = File(p.join(files.getPkmPath(_user), path));
+    await file.writeAsString(
+        (await file.readAsString()).replaceFirst('活动 2026-12-20', '手工修改'));
+    final before = await file.readAsBytes();
+    final pending = File(
+        p.join(files.getSystemPath(_user), 'pkm-structure-pending-v1.json'));
+    await pending.parent.create(recursive: true);
+    await pending.writeAsString('interrupted');
+
+    final fast = await service.timeline(_user, includePkm: false);
+    expect(fast.items.map((i) => i.link), everyElement(DiaryLinkState.unknown));
+    final feed = await service.timeline(_user);
+    expect(feed.items.map((i) => i.link), [
+      DiaryLinkState.linked,
+      DiaryLinkState.changed,
+      DiaryLinkState.conflict,
+      DiaryLinkState.unmatched,
+    ]);
+    expect(feed.items.map((i) => i.pkmPath), [path, path, null, null]);
+    expect(feed.items.first.session, same(fast.items.first.session));
+    expect(await service.timelineBody(_user, fast.items.first),
+        entries.first.text);
+    final again = await service.timeline(_user, includePkm: false);
+    expect(
+        again.items.map((i) => i.link), everyElement(DiaryLinkState.unknown));
+    expect(again.items.map((i) => i.pkmPath), everyElement(isNull));
+    expect(await pending.readAsString(), 'interrupted');
+    expect(await file.readAsBytes(), before);
+    expect(readers, 1);
+
+    // A failed PKM scan cannot imply the diary has never been processed.
+    final oversized = await File(p.join(file.parent.path, '过大.md'))
+        .open(mode: FileMode.write);
+    await oversized.truncate(10 * 1024 * 1024 + 1);
+    await oversized.close();
+    final unavailable = await service.timeline(_user);
+    expect(unavailable.items, hasLength(4));
+    expect(unavailable.items.map((i) => i.link),
+        everyElement(DiaryLinkState.unknown));
+  });
+
   test('shared-only month overview checks all PKM links outside the sample',
       () async {
     final temp = await Directory.systemTemp.createTemp('memex-overview-');

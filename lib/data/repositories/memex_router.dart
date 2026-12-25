@@ -3,6 +3,7 @@ import 'package:memex/domain/models/pkm_processing.dart';
 import 'package:memex/domain/models/pkm_structure.dart';
 import 'package:memex/data/services/pkm_processing/pkm_processing_service.dart';
 import 'package:memex/domain/models/diary_draft.dart';
+import 'package:memex/domain/models/diary_feed.dart';
 import 'package:memex/data/services/notion_diary/notion_diary_service.dart';
 import 'package:memex/data/services/notion_diary/diary_audit.dart';
 import 'package:memex/data/services/notion_diary/notion_reader.dart';
@@ -155,6 +156,14 @@ class MemexRouter {
 
   NotionDiaryService get _diary => NotionDiaryService.instance;
   Stream<DiaryStatus> get notionDiaryChanges => _diary.changes;
+  bool get supportsDiaryFeed => _diary.enabled;
+
+  Future<Result<DiaryFeed>> fetchDiaryFeed({bool includePkm = true}) =>
+      runResult(() async =>
+          _diary.timeline(await _diaryUser(), includePkm: includePkm));
+
+  Future<Result<String?>> readDiaryFeedItem(DiaryFeedItem item) =>
+      runResult(() async => _diary.timelineBody(await _diaryUser(), item));
 
   Future<String> _diaryUser() async =>
       await UserStorage.getUserId() ?? (throw const DiaryReadException('account'));

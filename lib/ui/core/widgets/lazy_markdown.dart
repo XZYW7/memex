@@ -17,6 +17,7 @@ class MarkdownSliver extends StatefulWidget {
     this.selectable = false,
     this.softLineBreak = false,
     this.onTapLink,
+    this.sizedImageBuilder,
     this.source = false,
   });
 
@@ -24,6 +25,7 @@ class MarkdownSliver extends StatefulWidget {
   final MarkdownStyleSheet? styleSheet;
   final bool selectable, softLineBreak, source;
   final MarkdownTapLinkCallback? onTapLink;
+  final MarkdownSizedImageBuilder? sizedImageBuilder;
 
   @override
   State<MarkdownSliver> createState() => _MarkdownSliverState();
@@ -92,6 +94,7 @@ class _MarkdownSliverState extends State<MarkdownSliver> {
           selectable: widget.selectable,
           softLineBreak: widget.softLineBreak,
           onTapLink: widget.onTapLink,
+          sizedImageBuilder: widget.sizedImageBuilder,
         ),
       );
     }
@@ -114,6 +117,7 @@ class _MarkdownSliverState extends State<MarkdownSliver> {
           selectable: widget.selectable,
           softLineBreak: widget.softLineBreak,
           onTapLink: widget.onTapLink,
+          sizedImageBuilder: widget.sizedImageBuilder,
         ),
       ),
     );
@@ -129,12 +133,14 @@ class _VisibleBlock extends StatefulWidget {
     required this.selectable,
     required this.softLineBreak,
     required this.onTapLink,
+    required this.sizedImageBuilder,
   });
 
   final md.Node node;
   final MarkdownStyleSheet style;
   final bool selectable, softLineBreak;
   final MarkdownTapLinkCallback? onTapLink;
+  final MarkdownSizedImageBuilder? sizedImageBuilder;
 
   @override
   State<_VisibleBlock> createState() => _VisibleBlockState();
@@ -172,6 +178,7 @@ class _VisibleBlockState extends State<_VisibleBlock>
     if (oldWidget.node != widget.node ||
         oldWidget.style != widget.style ||
         oldWidget.selectable != widget.selectable ||
+        oldWidget.sizedImageBuilder != widget.sizedImageBuilder ||
         oldWidget.softLineBreak != widget.softLineBreak) {
       _clear();
     }
@@ -199,7 +206,7 @@ class _VisibleBlockState extends State<_VisibleBlock>
       selectable: widget.selectable,
       softLineBreak: widget.softLineBreak,
       imageDirectory: null,
-      sizedImageBuilder: null,
+      sizedImageBuilder: widget.sizedImageBuilder,
       checkboxBuilder: null,
       bulletBuilder: null,
       builders: const {},

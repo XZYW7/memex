@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:memex/data/services/file_system_service.dart';
+import 'package:memex/data/services/pkm_processing/pkm_sources.dart';
+import 'package:memex/data/services/pkm_processing/pkm_store.dart';
 import 'package:memex/domain/models/diary_draft.dart';
+import 'package:memex/domain/models/diary_feed.dart';
+import 'package:memex/domain/models/pkm_processing.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
@@ -10,7 +14,10 @@ import 'diary_cache.dart';
 import 'diary_pkm_evidence.dart';
 import 'diary_query.dart';
 import 'diary_audit.dart';
+import 'legacy_diary_match.dart';
 import 'notion_reader.dart';
+
+part 'diary_feed.dart';
 
 class DiaryStatus {
   final String personal, shared;
@@ -35,6 +42,8 @@ class _Session {
   final DiaryCredentials config;
   final DiaryCache cache;
   final Map<String, DiaryEntry> entries;
+  final feed = <String, _FeedSummary>{};
+  Future<PkmStore?>? feedLookup;
   DiaryReader? reader;
   DateTime? lastUpdated, attempted;
   Future<void>? refresh;
@@ -46,6 +55,23 @@ class _Session {
 
   _Session(this.uid, this.config, this.cache, this.entries, this.lastUpdated)
       : total = entries.length;
+
+  void put(DiaryEntry entry) {
+    final old = entries[entry.page.id];
+    if (old?.page.title != entry.page.title ||
+        old?.page.shared != entry.page.shared ||
+        old?.page.date != entry.page.date ||
+        old?.text != entry.text) {
+      feed.remove(entry.page.id);
+    }
+    entries[entry.page.id] = entry;
+  }
+
+  DiaryEntry? remove(String id) {
+    feed.remove(id);
+    return entries.remove(id);
+  }
+
   DiaryStatus get status => DiaryStatus(
       personal: config.personal,
       shared: config.shared,
@@ -147,6 +173,55 @@ class NotionDiaryService {
 
   Future<DiaryStatus> status(String uid) async =>
       (await _load(uid))?.status ?? const DiaryStatus();
+
+  /// Only the already downloaded catalogue. Listing the home feed must never
+  /// start a network refresh, create cards or invoke knowledge processing.
+  Future<DiaryFeed> timeline(String uid, {bool includePkm = true}) async {
+    if (!enabled) return const DiaryFeed();
+    final s = await _load(uid);
+    if (s == null) return const DiaryFeed();
+    await _guard(s);
+    final version = revision(uid);
+    bool stopped() => !_active(s) || version != revision(uid);
+    final files = !includePkm
+        ? null
+        : _files ??
+            (FileSystemService.isInitialized
+                ? FileSystemService.instance
+                : null);
+    await _prepareFeed(s, files != null);
+    final store = files == null || s.feed.isEmpty || stopped()
+        ? null
+        : await (s.feedLookup ??= _loadFeedPkm(files, uid, stopped)
+            .whenComplete(() => s.feedLookup = null));
+    await _guard(s);
+    if (stopped()) throw const DiaryReadException('account');
+    return _feedSnapshot(s, store);
+  }
+
+  /// A preview is a handle to one live page, not a permission to read the
+  /// same Notion ID after changing account, content or connection.
+  Future<String?> timelineBody(String uid, DiaryFeedItem item) async {
+    final s = _session;
+    if (s == null || s.uid != uid) return null;
+    final version = revision(uid);
+    try {
+      await _guard(s);
+    } on DiaryReadException {
+      return null;
+    }
+    final entry = s.entries[item.id];
+    if (revision(uid) != version ||
+        !identical(s.feed[item.id]?.token, item.session) ||
+        entry == null ||
+        item.date != entry.page.date ||
+        item.shared != entry.page.shared ||
+        !_selected(s, entry.page) ||
+        !NotionReader.acceptsPage(entry.page)) {
+      return null;
+    }
+    return entry.text;
+  }
 
   /// Keep encrypted material on device until knowledge processing is enabled.
   /// A refresh publishes the current, permission-checked catalogue on completion.
@@ -326,7 +401,7 @@ class NotionDiaryService {
       s.writtenPages.add(saved.page.id);
       // A cached page may still contain only the pre-append text. Wait for
       // the verified Notion copy before using it as fresh evidence.
-      s.entries.remove(saved.page.id);
+      s.remove(saved.page.id);
       if (s.refresh == null) {
         _start(s, force: true);
       } else {
@@ -391,7 +466,7 @@ class NotionDiaryService {
       if (obsolete.isNotEmpty) {
         _invalidate(s.uid);
         for (final id in obsolete) {
-          s.entries.remove(id);
+          s.remove(id);
         }
         for (final id in obsolete) {
           await _guard(s);
@@ -432,7 +507,7 @@ class NotionDiaryService {
         await _guard(s);
         if (s.rescan) break;
         if (text == null || text.trim().isEmpty) {
-          if (s.entries.remove(page.id) != null) _invalidate(s.uid);
+          if (s.remove(page.id) != null) _invalidate(s.uid);
           await s.cache.remove(page.id);
           s.skipped++;
         } else {
@@ -441,7 +516,7 @@ class NotionDiaryService {
             await _guard(s);
             await s.cache.put(entry);
             if (_active(s) && !s.rescan) {
-              s.entries[page.id] = entry;
+              s.put(entry);
               s.writtenPages.remove(page.id);
             }
           });
@@ -459,6 +534,7 @@ class NotionDiaryService {
       if (const {'auth', 'permission', 'missing'}.contains(s.error)) {
         _invalidate(s.uid);
         s.entries.clear();
+        s.feed.clear();
         s.lastUpdated = null;
         s.total = 0;
         try {
