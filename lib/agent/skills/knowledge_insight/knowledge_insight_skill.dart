@@ -8,6 +8,7 @@ import 'package:memex/agent/skills/knowledge_insight/native_widgets.dart';
 import 'package:memex/data/model/chat_artifact.dart';
 import 'package:memex/data/services/event_bus_service.dart';
 import 'package:memex/data/services/file_system_service.dart';
+import 'package:memex/data/services/insight_sources.dart';
 import 'package:memex/data/services/timeline_card_event_publisher.dart';
 import 'package:memex/data/services/user_stats_service.dart';
 import 'package:memex/domain/models/card_model.dart';
@@ -16,21 +17,23 @@ import 'package:memex/utils/user_storage.dart';
 import '../../../utils/logger.dart';
 
 class KnowledgeInsightSkill extends Skill {
-  KnowledgeInsightSkill({super.forceActivate})
+  KnowledgeInsightSkill({super.forceActivate, bool review = false})
       : super(
           name: "update_knowledge_insight",
-          description:
-              "Creates, updates, or removes Knowledge Insight cards: the chart-style visualizations (trends, breakdowns, recaps, comparisons) that surface patterns across many of the user's Timeline Cards, each rendered from a template and backed by the `card.fact` records it draws on. "
-              "Use when the user wants a cross-record insight, chart, recap, or trend, or when an existing insight card needs revising or deleting. "
-              "Not for single-record timeline cards: use manage_timeline_card for those.",
-          systemPrompt: Prompts.knowledgeInsightSkillPrompt(
-            UserStorage.l10n.knowledgeInsightLanguageInstruction,
-          ),
+          description: review
+              ? 'Review existing Knowledge Insights and save supported changes using completed Timeline records or PKM notes.'
+              : "Creates, updates, or removes Knowledge Insight cards: the chart-style visualizations (trends, breakdowns, recaps, comparisons) that surface patterns across many of the user's Timeline Cards, each rendered from a template and backed by the `card.fact` records it draws on. "
+                  "Use when the user wants a cross-record insight, chart, recap, or trend, or when an existing insight card needs revising or deleting. "
+                  "Not for single-record timeline cards: use manage_timeline_card for those.",
+          systemPrompt: (review
+                  ? Prompts.knowledgeInsightReviewPrompt
+                  : Prompts.knowledgeInsightSkillPrompt)(
+              UserStorage.l10n.knowledgeInsightLanguageInstruction),
           tools: [
             buildGetExistsKnowledgeInsightCardsTool(),
-            buildSaveKnowledgeInsightCardsTool(),
-            buildDeleteKnowledgeInsightCardTool(),
-            buildDeleteKnowledgeInsightTagsTool(),
+            buildSaveKnowledgeInsightCardsTool(review: review),
+            if (!review) buildDeleteKnowledgeInsightCardTool(),
+            if (!review) buildDeleteKnowledgeInsightTagsTool(),
             buildGetAvailableTemplatesTool(),
             buildGetUserActivityStatsTool(),
           ],
@@ -46,6 +49,7 @@ class ChartData {
   final String? type; // 'add' or 'update'
   final Map<String, dynamic>? data;
   final List<String>? relatedFacts;
+  final List<String>? relatedPkm;
   final bool? pinned;
   final double? sortOrder;
   final List<String>? tags;
@@ -58,6 +62,7 @@ class ChartData {
     this.type,
     this.data,
     this.relatedFacts,
+    this.relatedPkm,
     this.pinned,
     this.sortOrder,
     this.tags,
@@ -71,6 +76,7 @@ class ChartData {
         if (type != null) 'type': type,
         if (data != null) 'data': data,
         if (relatedFacts != null) 'related_facts': relatedFacts,
+        if (relatedPkm != null) 'related_pkm': relatedPkm,
         if (pinned != null) 'pinned': pinned,
         if (sortOrder != null) 'sort_order': sortOrder,
         if (tags != null) 'tags': tags,
@@ -85,6 +91,7 @@ class ChartData {
       type: json['type'] as String?,
       data: json['data'] as Map<String, dynamic>?,
       relatedFacts: (json['related_facts'] as List?)?.cast<String>(),
+      relatedPkm: (json['related_pkm'] as List?)?.cast<String>(),
       pinned: json['pinned'] as bool?,
       sortOrder: (json['sort_order'] as num?)?.toDouble(),
       tags: (json['tags'] as List?)?.cast<String>(),
@@ -201,11 +208,120 @@ Tool buildDeleteKnowledgeInsightTagsTool() {
   );
 }
 
-Tool buildSaveKnowledgeInsightCardsTool() {
+final _invalidInsightName = RegExp(r'[/\\:*?"<>|\x00-\x1f]');
+final _relatedFactId = RegExp(r'^\d{4}/\d{2}/\d{2}\.md#ts_\d+$');
+
+/// Validate the complete batch before writing its first item. The list of
+/// candidates in the prompt is only a sample, never authority to cite a file.
+Future<void> _prepareReview(FileSystemService files, String uid,
+    List<Map<String, dynamic>> patches) async {
+  if (patches.isEmpty) throw ArgumentError('No insights supplied.');
+  final ids = <String>{};
+  final checkedFacts = <String>{};
+  for (final patch in patches) {
+    if (patch.containsKey('pinned') || patch.containsKey('sort_order')) {
+      throw ArgumentError('Omit pinned and sort_order during insight review.');
+    }
+    final data = patch['data'];
+    if (data is Map &&
+        const ['related_facts', 'related_pkm', 'pinned', 'sort_order']
+            .any(data.containsKey)) {
+      throw ArgumentError(
+          'Keep source and ordering metadata out of template data.');
+    }
+    final id = patch['id'];
+    if (id is! String ||
+        id.isEmpty ||
+        id.trim() != id ||
+        id.startsWith('.') ||
+        id.endsWith('.') ||
+        id.toLowerCase().endsWith('.yaml') ||
+        _invalidInsightName.hasMatch(id) ||
+        !ids.add(id.toLowerCase())) {
+      throw ArgumentError('Use a distinct insight ID without a file path.');
+    }
+    final previous = await files.readKnowledgeInsightCard(uid, id);
+    if (patch['type'] != (previous == null ? 'add' : 'update')) {
+      throw ArgumentError('Check the insight ID and add/update operation.');
+    }
+    // An empty array alone never discards an existing source. It may remove
+    // stale entries only when the caller explicitly supplies other evidence
+    // and that evidence also passes validation before any writes.
+    bool replacing(String field, String other) =>
+        previous != null &&
+        patch[field] is List &&
+        (patch[field] as List).isEmpty &&
+        patch[other] is List &&
+        (patch[other] as List).isNotEmpty;
+    final replaceFacts = replacing('related_facts', 'related_pkm');
+    final replaceNotes = replacing('related_pkm', 'related_facts');
+    List<String> references(String field) {
+      final incoming = patch[field];
+      if (incoming is List && incoming.isEmpty) patch.remove(field);
+      return ((patch[field] ?? previous?[field]) as List?)
+              ?.cast<String>()
+              .toList() ??
+          const [];
+    }
+
+    final facts = references('related_facts');
+    final notes = references('related_pkm');
+    if (facts.isEmpty && notes.isEmpty) {
+      throw ArgumentError('Cite a completed fact or a readable PKM note.');
+    }
+    if (notes.length > 24) {
+      throw ArgumentError('Use up to 24 existing PKM-relative Markdown paths.');
+    }
+    final validNotes = await validInsightNotes(files, uid, notes);
+    if (validNotes.length != notes.toSet().length) {
+      if (!replaceNotes) {
+        throw ArgumentError('Cite readable Markdown notes only. To replace '
+            'unavailable notes, pass related_pkm: [] with valid related_facts.');
+      }
+      patch['related_pkm'] = validNotes;
+    }
+    for (final fact in facts) {
+      if (checkedFacts.contains(fact)) continue;
+      final card = _relatedFactId.hasMatch(fact)
+          ? await files.readCardFile(uid, fact)
+          : null;
+      if (card == null || card.factId != fact || !isInsightFact(card)) {
+        if (replaceFacts) continue;
+        throw ArgumentError('Cite completed original facts only. To replace '
+            'unavailable facts, pass related_facts: [] with valid related_pkm.');
+      }
+      checkedFacts.add(fact);
+    }
+    if (replaceFacts) {
+      patch['related_facts'] = facts.where(checkedFacts.contains).toList();
+    }
+    // Validate the effective native template even for a partial patch.
+    for (final field in ['title', 'insight']) {
+      if (previous != null && patch[field] == null) continue;
+      final value = patch[field];
+      if (value is! String || value.trim().isEmpty) {
+        throw ArgumentError('An insight requires a nonempty $field.');
+      }
+    }
+    if (previous != null && data == null && patch['template_id'] == null) {
+      continue;
+    }
+    patch['template_id'] ??= previous?['template_id'];
+    if (patch['template_id'] == null || (previous == null && data == null)) {
+      throw ArgumentError('Supply a native template and template_data_json.');
+    }
+    patch['data'] = <String, dynamic>{
+      ...?previous?['data'] as Map<String, dynamic>?,
+      ...?patch['data'] as Map<String, dynamic>?,
+    };
+  }
+}
+
+Tool buildSaveKnowledgeInsightCardsTool({bool review = false}) {
   return Tool(
     name: 'save_knowledge_insight_cards',
     description: Prompts.knowledgeInsightToolUpdateInsightChartsDescription,
-    parameters: Prompts.knowledgeInsightToolUpdateInsightChartsParameters,
+    parameters: Prompts.knowledgeInsightSaveParameters(review: review),
     executable: (List<dynamic> cards) async {
       final logger = getLogger('KnowledgeInsightSkill');
       final fileSystem = FileSystemService.instance;
@@ -217,9 +333,9 @@ Tool buildSaveKnowledgeInsightCardsTool() {
       );
       if (denied != null) return denied;
 
-      // Convert dicts to ChartData objects
-      final chartObjects = cards.map((c) {
-        final cardMap = c as Map<String, dynamic>;
+      final patches = cards.map((c) {
+        final cardMap = Map<String, dynamic>.of(c as Map<String, dynamic>);
+        if (!review) cardMap.remove('related_pkm');
         if (cardMap.containsKey('template_data_json') &&
             cardMap['template_data_json'] is String) {
           try {
@@ -231,15 +347,10 @@ Tool buildSaveKnowledgeInsightCardsTool() {
           }
           cardMap.remove('template_data_json');
         }
-        return ChartData.fromJson(cardMap);
+        return cardMap;
       }).toList();
-
-      // Convert charts to modifiable maps to update sort_order later
-      // We can't modify ChartData objects directly as they are final
-      // So we will modify the json map before writing or reconstructing
-      // Actually, let's keep chartObjects for validation, but use a parallel logic for data prep
-      // Or just rely on the fact that we construct `newData` from `chart.toJson()` later.
-      // Better: we modify `chart.toJson()` result which is `newData`.
+      if (review) await _prepareReview(fileSystem, userId, patches);
+      final chartObjects = patches.map(ChartData.fromJson).toList();
 
       // Helper function to get available template IDs
       Future<Set<String>> getAvailableTemplateIds() async {
@@ -270,14 +381,8 @@ Tool buildSaveKnowledgeInsightCardsTool() {
                 "Validation failed for card (id: ${chart.id}, template: ${chart.templateId}): $error");
           }
         }
-      }
-
-      // Validate required fields (related_facts must be present and non-empty for new/updates)
-      for (final chart in chartObjects) {
-        // We require related_facts to be non-empty for meaningful insights
-        // Exception: if it's an update and relatedFacts is null (not provided), we assume it's unchanged.
-        // But if it IS provided, it must not be empty.
-        // Actually, for 'add', it MUST be provided.
+        // The ordinary card workflow still requires Timeline references.
+        if (review) continue;
         if (chart.type == 'add') {
           if (chart.relatedFacts == null || chart.relatedFacts!.isEmpty) {
             throw ArgumentError(
@@ -455,14 +560,17 @@ Tool buildSaveKnowledgeInsightCardsTool() {
           logger.warning('Failed to track insight updates in state: $e');
         }
 
-        try {
-          await _createInsightSummaryTimelineCard(
-            userId: userId,
-            addedCards: addedSummaryCards,
-            updatedCards: updatedSummaryCards,
-          );
-        } catch (e) {
-          logger.warning('Failed to create insight summary timeline card: $e');
+        if (!review) {
+          try {
+            await _createInsightSummaryTimelineCard(
+              userId: userId,
+              addedCards: addedSummaryCards,
+              updatedCards: updatedSummaryCards,
+            );
+          } catch (e) {
+            logger
+                .warning('Failed to create insight summary timeline card: $e');
+          }
         }
 
         return AgentToolResult(

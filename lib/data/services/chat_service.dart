@@ -10,6 +10,7 @@ import 'package:memex/agent/run_mode/agent_run_mode.dart';
 import 'package:memex/agent/pure_skill_host_agent/pure_skill_host_agent.dart';
 import 'package:memex/agent/state_util.dart';
 import 'package:memex/agent/super_agent/diary_recall_hook.dart';
+import 'package:memex/agent/super_agent/insight_review.dart';
 import 'package:memex/agent/super_agent/super_agent.dart';
 import 'package:memex/agent/super_agent/subagent/delegate_progress.dart';
 import 'package:memex/data/services/agent_image_attachment.dart';
@@ -30,6 +31,7 @@ import 'package:memex/data/services/chat_session_storage.dart';
 import 'package:memex/data/services/local_task_executor.dart';
 import 'package:memex/data/services/timeline_card_event_publisher.dart';
 import 'package:memex/data/services/task_handlers/llm_error_utils.dart';
+import 'package:memex/db/app_database.dart' show AppDatabase;
 import 'package:memex/domain/models/task_exceptions.dart';
 import 'package:memex/utils/logger.dart';
 import 'package:memex/utils/network_reachability.dart';
@@ -521,11 +523,24 @@ class ChatService {
     );
     final chatAgent = agentName ?? 'memex_agent';
     final chatScene = scene ?? 'assistant';
+    isQuickQuery = isQuickQuery || runMode == AgentRunMode.readOnly.wireName;
+    var review = InsightReview.match(
+      message: trimmedMessage,
+      agentName: chatAgent,
+      scene: chatScene,
+      sceneId: sceneId,
+      refs: refs,
+      hasImages: images.isNotEmpty,
+    );
 
     // 1. Session Management
     try {
       final sessionExists = finalSessionId.isNotEmpty &&
           await _chatStorage.sessionExists(userId, finalSessionId);
+      if (review != null && sessionExists &&
+          await _isCustomAgentSession(userId, finalSessionId) != false) {
+        review = null;
+      }
       // Decide before writing the session or enqueuing. Both offline capture
       // and the online record hook must skip placeholders for this turn.
       if (chatAgent == 'memex_agent' &&
@@ -610,7 +625,7 @@ class ChatService {
       whenPublic: chatNetworkReachabilityCheck,
     );
     String? preMintedFactId;
-    if (!online && !isQuickQuery) {
+    if (!online && !isQuickQuery && review == null) {
       // Leave the allocated processing placeholder empty. Writing the user
       // message into fact/content makes cleanup treat a home-screen question
       // as a real card.
@@ -710,8 +725,9 @@ class ChatService {
     final sceneId = payload['scene_id'] as String?;
     final refs = _decodeRefs(payload['refs']);
     final preparedImages = _decodePreparedImages(payload['images']);
-    final isQuickQuery = payload['is_quick_query'] as bool? ?? false;
     final runMode = payload['run_mode'] as String? ?? 'auto';
+    final isQuickQuery = payload['is_quick_query'] == true ||
+        runMode == AgentRunMode.readOnly.wireName;
     final userMessageTime =
         tryParseDateTime(payload['user_message_time']) ?? DateTime.now();
     final agentStateSessionId =
@@ -725,7 +741,7 @@ class ChatService {
       _logger.info(
         'Skipping already-completed chat turn $turnId for session $sessionId',
       );
-      if (await _shouldCloseRunAfterTask(taskContext.taskId)) {
+      if (await _shouldCloseRunAfterTask(taskContext.taskId, sessionId)) {
         _runRegistry[sessionId]?.close();
       }
       return;
@@ -738,7 +754,7 @@ class ChatService {
         'Skipping chat turn $turnId because capture card $preMintedFactId '
         'was deleted',
       );
-      if (await _shouldCloseRunAfterTask(taskContext.taskId)) {
+      if (await _shouldCloseRunAfterTask(taskContext.taskId, sessionId)) {
         _runRegistry[sessionId]?.close();
       }
       return;
@@ -880,11 +896,23 @@ class ChatService {
             break;
         }
       } else {
-        preMintedRecordHook = isQuickQuery
+        final review = isCustom == false
+            ? InsightReview.match(
+                message: message,
+                agentName: agentName,
+                scene: scene,
+                sceneId: sceneId,
+                refs: refs,
+                hasImages: preparedImages.isNotEmpty,
+              )
+            : null;
+        preMintedRecordHook = isQuickQuery ||
+                (review != null && preMintedFactId == null)
             ? null
             : SuperAgentPreMintedRecordHook(
                 userId: userId,
                 turnId: turnId,
+                cleanupOnly: review != null,
               );
         // Default: use SuperAgent for normal chat sessions. Behavioral
         // guidance (orchestration, truthfulness, comprehensive correction,
@@ -897,7 +925,7 @@ class ChatService {
         if (scene == 'assistant_timeline_card_detail') {
           forceActiveSkills.add('manage_timeline_card');
           forceActiveSkills.add('manage_pkm');
-        } else if (scene == 'insight_card_chat') {
+        } else if (scene == 'insight_card_chat' || review != null) {
           forceActiveSkills.add('update_knowledge_insight');
         }
 
@@ -912,9 +940,16 @@ class ChatService {
           hasReferences: refs?.isNotEmpty == true,
           message: message,
           diarySources: diarySources,
-          lookup: (uid, question, {previousQuestion}) =>
-              NotionDiaryService.instance.recall(uid, question,
-                  previousQuestion: previousQuestion, diarySources: diarySources),
+          lookup: (uid, question, {previousQuestion}) {
+            if (review != null && review.diarySearch == null) {
+              return Future<String?>.value();
+            }
+            return NotionDiaryService.instance.recall(
+              uid, review?.diarySearch ?? question,
+              previousQuestion: review == null ? previousQuestion : null,
+              diarySources: diarySources,
+            );
+          },
           revision: NotionDiaryService.instance.revision,
         );
         agent = await SuperAgent.createAgent(
@@ -929,6 +964,7 @@ class ChatService {
             if (diaryRecallHook != null) diaryRecallHook,
           ],
           forceActiveSkills: forceActiveSkills,
+          insightReview: review != null,
           quickQuery: isQuickQuery,
           additionalSystemPrompt: additionalSystemPrompt,
         );
@@ -936,7 +972,7 @@ class ChatService {
     } catch (e) {
       _logger.severe('Failed to initialize agent', e);
       run.add(ChatErrorEvent(turnId, chatErrorOperationFailed(e)));
-      if (await _shouldCloseRunAfterTask(taskId)) {
+      if (await _shouldCloseRunAfterTask(taskId, sessionId)) {
         run.close();
       }
       if (looksLikeNetworkError(e)) {
@@ -1213,7 +1249,7 @@ class ChatService {
         _logger.severe('Agent run failed', e);
         if (!run.isClosed) {
           run.add(ChatErrorEvent(turnId, chatErrorOperationFailed(e)));
-          if (await _shouldCloseRunAfterTask(taskId)) {
+          if (await _shouldCloseRunAfterTask(taskId, sessionId)) {
             run.close();
           }
         }
@@ -1375,7 +1411,7 @@ class ChatService {
           stream.add(
             ChatErrorEvent(turnId, chatErrorOperationFailed(event.error!)),
           );
-          if (await _shouldCloseRunAfterTask(taskId)) {
+          if (await _shouldCloseRunAfterTask(taskId, sessionId)) {
             stream.close();
           }
         }
@@ -1452,7 +1488,7 @@ class ChatService {
         // Send a final empty chunk to mark isDone=true without duplicating text
         stream.add(ChatResponseChunkEvent(turnId, '', isDone: true));
         stream.add(ChatAgentStoppedEvent(turnId));
-        if (await _shouldCloseRunAfterTask(taskId)) {
+        if (await _shouldCloseRunAfterTask(taskId, sessionId)) {
           stream.close();
         }
       }
@@ -1553,11 +1589,31 @@ class ChatService {
     });
   }
 
-  Future<bool> _shouldCloseRunAfterTask(String taskId) async {
-    final latestTaskId = await LocalTaskExecutor.instance.getLastTaskByType(
-      _superAgentChatTurnTaskType,
+  Future<bool> _shouldCloseRunAfterTask(String taskId, String sessionId) async {
+    // Turns run in global order, but only another live turn in this session
+    // can ever close its stream. The executor still marks this task processing.
+    final db = AppDatabase.instance;
+    final tasks = db.tasks;
+    final query = db.selectOnly(tasks)
+      ..addColumns([tasks.status, tasks.payload])
+      ..where(tasks.status.isIn(const [
+        'pending',
+        'processing',
+        'retrying',
+        waitingNetworkTaskStatus,
+      ]))
+      ..where(tasks.type.equals(_superAgentChatTurnTaskType))
+      ..where(tasks.id.isNotIn([taskId]));
+    final active = await query.get();
+    return !active.any(
+      (row) => isActiveChatTurnTaskForSession(
+        sessionId: sessionId,
+        taskType: _superAgentChatTurnTaskType,
+        expectedTaskType: _superAgentChatTurnTaskType,
+        status: row.read(tasks.status) ?? '',
+        payloadJson: row.read(tasks.payload),
+      ),
     );
-    return latestTaskId == taskId;
   }
 
   // --- Session Helpers (Recreated from chat.dart to be independent) ---

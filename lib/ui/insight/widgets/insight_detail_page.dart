@@ -5,6 +5,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:memex/data/repositories/get_knowledge_insight_detail.dart';
 import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/domain/models/insight_detail_model.dart';
+import 'package:memex/l10n/pkm_processing_labels.dart';
+import 'package:memex/ui/knowledge/widgets/knowledge_file_page.dart';
 import 'package:memex/ui/core/cards/native_card_factory.dart';
 import 'package:memex/ui/core/cards/native_widget_factory.dart';
 import 'package:memex/ui/chat/widgets/open_super_agent_dialog.dart';
@@ -496,6 +498,45 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
           ),
         if (hasNativeCard || _content.isNotEmpty)
           const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        if (detail.relatedPkm.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: Text(
+              UserStorage.l10n.insightSourceNotes,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0A0A0A),
+              ),
+            ),
+          ),
+          SliverList.builder(
+            itemCount: detail.relatedPkm.length,
+            itemBuilder: (context, index) {
+              final path = detail.relatedPkm[index];
+              final slash = path.lastIndexOf('/');
+              final name = path
+                  .substring(slash + 1)
+                  .replaceFirst(RegExp(r'\.md$', caseSensitive: false), '');
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.article_outlined,
+                    color: Color(0xFF5B6CFF)),
+                title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: slash < 0
+                    ? null
+                    : Text(path.substring(0, slash),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => KnowledgeFilePage(filePath: path),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        ],
         if (_relatedCards.isNotEmpty) ...[
           SliverToBoxAdapter(
             child: Padding(
@@ -531,7 +572,7 @@ class _InsightDetailPageState extends State<InsightDetailPage> {
               );
             },
           ),
-        ] else
+        ] else if (detail.relatedPkm.isEmpty)
           SliverToBoxAdapter(
             child: Center(
               child: Padding(

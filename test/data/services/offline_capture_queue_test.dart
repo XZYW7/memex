@@ -88,6 +88,25 @@ void main() {
     expect(isUnusedPreallocatedRecordPlaceholder(card, factId), isTrue);
   });
 
+  test('offline insight review queues in confirm mode without minting a fact',
+      () async {
+    const instruction = '重新整理下洞察';
+    await ChatService.instance.sendMessage(
+      instruction,
+      scene: 'super_agent_home',
+      runMode: 'confirm',
+    ).toList();
+    final task = (await db.select(db.tasks).get()).single;
+    final payload = jsonDecode(task.payload!) as Map<String, dynamic>;
+    expect(task.status, waitingNetworkTaskStatus);
+    expect(payload['message'], instruction);
+    expect(payload['run_mode'], 'confirm');
+    expect(payload['is_quick_query'], isFalse);
+    expect(payload.containsKey('pre_minted_fact_id'), isFalse);
+    expect(await FileSystemService.instance.listAllCardFiles(
+        'offline-capture-user'), isEmpty);
+  });
+
   test('a local endpoint is not parked when public DNS fails', () async {
     await UserStorage.saveLLMConfigs(const [
       LLMConfig(

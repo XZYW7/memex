@@ -4,6 +4,7 @@ import 'package:memex/l10n/app_localizations.dart';
 extension PkmProcessingLabels on AppLocalizations {
   bool get _zh => localeName.startsWith('zh');
 
+  String get insightSourceNotes => _zh ? '来源笔记' : 'Source notes';
   String get pkmProcessingTitle => _zh ? '知识库自动整理' : 'Auto-organize notes';
   String get pkmProcessingSubtitle => _zh
       ? '按日期整理卡片和 Notion 日记，补齐知识来源'

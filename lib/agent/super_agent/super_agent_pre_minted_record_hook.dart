@@ -13,14 +13,23 @@ const _userMessageTimestampMetadataKey =
     'super_agent_pre_minted_record_user_message_timestamp';
 
 class SuperAgentPreMintedRecordHook extends AgentHook {
-  SuperAgentPreMintedRecordHook({required this.userId, required this.turnId});
+  SuperAgentPreMintedRecordHook({
+    required this.userId,
+    required this.turnId,
+    this.cleanupOnly = false,
+  });
 
   @visibleForTesting
   SuperAgentPreMintedRecordHook.forTesting({
     required this.userId,
     required this.turnId,
     required String factId,
+    this.cleanupOnly = false,
   }) : _factId = factId;
+
+  // A turn queued by a previous version may still own an offline placeholder.
+  // Keep its lifecycle, without suggesting that this is evidence for a review.
+  final bool cleanupOnly;
 
   static final Logger _logger = getLogger('SuperAgentPreMintedRecordHook');
 
@@ -39,6 +48,7 @@ class SuperAgentPreMintedRecordHook extends AgentHook {
 
   Future<void> preallocate(AgentState state) async {
     _loadFromState(state);
+    if (cleanupOnly) return;
     final factId = _factId?.trim();
     if (factId != null && factId.isNotEmpty) return;
 
@@ -70,6 +80,9 @@ class SuperAgentPreMintedRecordHook extends AgentHook {
 
   @override
   ModelCallHookResult beforeModelCall(ModelCallHookContext context) {
+    if (cleanupOnly) {
+      return ModelCallHookResult.proceed(request: context.request);
+    }
     _loadFromState(context.state);
     final factId = _factId?.trim();
     final userMessageTimestamp = _userMessageTimestamp;

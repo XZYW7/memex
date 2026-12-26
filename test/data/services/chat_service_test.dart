@@ -13,6 +13,7 @@ import 'package:memex/data/services/chat_service.dart';
 import 'package:memex/data/services/chat_session_storage.dart';
 import 'package:memex/data/services/file_system_service.dart';
 import 'package:memex/data/services/local_asset_server.dart';
+import 'package:memex/data/services/local_task_executor.dart' show TaskContext;
 import 'package:memex/db/app_database.dart';
 import 'package:memex/utils/network_reachability.dart';
 import 'package:memex/utils/user_storage.dart';
@@ -346,6 +347,80 @@ void main() {
         await subscription.cancel();
       }
     });
+
+    for (final status in ['pending', waitingNetworkTaskStatus]) {
+      test('a $status follow-up keeps only its own session stream alive',
+          () async {
+        const type = 'super_agent_chat_turn_task';
+        final a = '${sessionId}_a_$status';
+        final b = '${sessionId}_b_$status';
+        final chat = ChatService.instance;
+        // Simulate recovery after the answers were committed but before the
+        // queue marked the turns complete. No model or network is needed.
+        await _writeSession(
+          userId: userId,
+          sessionId: a,
+          data: _sessionData(sessionId: a, messages: [
+            for (final turn in ['a1', 'a2'])
+              {
+                'role': 'ai',
+                'turn_id': turn,
+                'content': [
+                  {'type': 'text', 'text': 'saved answer'},
+                ],
+              },
+          ]),
+        );
+        for (final (id, session, state) in [
+          ('a1', a, 'processing'),
+          ('a2', a, status),
+          ('b1', b, 'pending'),
+        ]) {
+          await db.into(db.tasks).insert(TasksCompanion.insert(
+                id: id,
+                type: type,
+                status: state,
+                createdAt: const Value(1700000000),
+                payload: Value(jsonEncode({
+                  'session_id': session,
+                  'turn_id': id,
+                })),
+              ));
+        }
+
+        Future<void> finish(String id) async {
+          expect(
+            await ChatSessionStorage.instance
+                .hasAssistantMessageForTurn(userId, a, id),
+            isTrue,
+          );
+          await chat.handleSuperAgentChatTurnTask(
+            userId,
+            {'session_id': a, 'turn_id': id, 'agent_state_session_id': a},
+            TaskContext(taskId: id, taskType: type),
+          );
+          await (db.update(db.tasks)..where((task) => task.id.equals(id)))
+              .write(const TasksCompanion(status: Value('completed')));
+        }
+
+        final stream = StreamIterator(chat.attachToActiveRun(a));
+        addTearDown(stream.cancel);
+        expect(await stream.moveNext(), isTrue);
+        final original = stream.current as ChatRunAttachedEvent;
+        await finish('a1');
+        final attached =
+            await chat.attachToActiveRun(a).first as ChatRunAttachedEvent;
+        expect(attached.runId, original.runId);
+
+        await (db.update(db.tasks)..where((task) => task.id.equals('a2')))
+            .write(const TasksCompanion(status: Value('processing')));
+        await finish('a2');
+        expect(await chat.hasActiveRun(a), isFalse);
+        expect(await stream.moveNext().timeout(const Duration(seconds: 2)),
+            isFalse);
+        expect(await chat.hasActiveRun(b), isTrue);
+      });
+    }
 
     test('queues a later Super Agent turn behind the previous terminal state',
         () async {

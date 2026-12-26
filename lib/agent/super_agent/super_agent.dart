@@ -16,6 +16,7 @@ import 'package:memex/agent/skills/timeline_diagnostics/timeline_diagnostics_ski
 import 'package:memex/agent/common_tools.dart';
 import 'package:memex/agent/state_util.dart';
 import 'package:memex/agent/super_agent/diary_recall_hook.dart';
+import 'package:memex/agent/super_agent/insight_review.dart';
 import 'package:memex/agent/super_agent/prompts.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:memex/agent/super_agent/subagent/delegate_subagent_tool.dart';
@@ -108,6 +109,7 @@ class SuperAgent {
       AgentController? controller,
       List<AgentHook> extraHooks = const [],
       List<String>? forceActiveSkills,
+      bool insightReview = false,
       bool quickQuery = false,
       String? additionalSystemPrompt,
       int compressionTokenThreshold = 64000}) async {
@@ -118,6 +120,9 @@ class SuperAgent {
     addAgentActivityCollector(controller);
 
     final workingDirectory = fileService.getWorkspacePath(userId);
+    // Review turns may only write through the managed insight tool. In
+    // Quick Query even that tool is unavailable.
+    final readOnlyFiles = quickQuery || insightReview;
 
     final permissionManager = FilePermissionManager(
       userId,
@@ -125,7 +130,7 @@ class SuperAgent {
         workspacePath: fileService.getWorkspacePath(userId),
         factsPath: fileService.getFactsPath(userId),
         factsAssetsPath: fileService.getAssetsPath(userId),
-        quickQuery: quickQuery,
+        quickQuery: readOnlyFiles,
       ),
     );
 
@@ -134,7 +139,7 @@ class SuperAgent {
       workingDirectory: workingDirectory,
     );
 
-    final pkmQueued = !quickQuery && await UserStorage.usesPkmQueue(userId);
+    final pkmQueued = !readOnlyFiles && await UserStorage.usesPkmQueue(userId);
     final allTools = [
       fileToolFactory.buildLSTool(),
       fileToolFactory.buildGlobTool(),
@@ -158,9 +163,10 @@ class SuperAgent {
     ];
 
     // Filter tools in Quick Query mode — only keep read-only tools
-    final tools = quickQuery
+    final tools = readOnlyFiles
         ? allTools.where((t) => _readOnlyToolNames.contains(t.name)).toList()
         : allTools;
+    if (insightReview && !quickQuery) tools.add(insightSourceTool(userId));
 
     // Memory Management (skip write tools in Quick Query mode)
     final memoryManagement = await MemoryManagement.createDefault(
@@ -176,9 +182,10 @@ class SuperAgent {
     // long-term profile memory when the user explicitly asks. READ access is
     // unconditional via the user_memory reminder above. Quick Query stays
     // read-only: a read-only note in the system prompt, and no write skill.
-    final readOnlyMemoryPrompt =
-        quickQuery ? await memoryManagement.buildMemoryReadOnlyPrompt() : null;
-    final memorySkill = quickQuery
+    final readOnlyMemoryPrompt = readOnlyFiles
+        ? await memoryManagement.buildMemoryReadOnlyPrompt()
+        : null;
+    final memorySkill = readOnlyFiles
         ? null
         : MemoryManagementSkill(
             systemPrompt:
@@ -187,17 +194,19 @@ class SuperAgent {
           );
 
     var skills = [
-      KnowledgeInsightSkill(),
-      TimelineCardSkill(),
-      DynamicTimelineUiSkill(),
-      TimelineDiagnosticsSkill(
-        isRecalledDiaryCopy: extraHooks
-            .whereType<DiaryRecallHook>()
-            .firstOrNull
-            ?.isRecalledDiaryCopy,
-      ),
-      PkmSkill(workingDirectory: '/PKM'),
-      SystemActionSkill(),
+      KnowledgeInsightSkill(review: insightReview),
+      if (!insightReview) ...[
+        TimelineCardSkill(),
+        DynamicTimelineUiSkill(),
+        TimelineDiagnosticsSkill(
+          isRecalledDiaryCopy: extraHooks
+              .whereType<DiaryRecallHook>()
+              .firstOrNull
+              ?.isRecalledDiaryCopy,
+        ),
+        PkmSkill(workingDirectory: '/PKM'),
+        SystemActionSkill(),
+      ],
     ];
     if (quickQuery) {
       skills = skills
@@ -222,7 +231,12 @@ class SuperAgent {
       await saveAgentState(state);
     }
 
-    final systemPrompts = [capturePrompt(pkmQueued: pkmQueued)];
+    final systemPrompts = [
+      if (insightReview && !quickQuery)
+        insightReviewPrompt
+      else
+        capturePrompt(pkmQueued: pkmQueued),
+    ];
     if (readOnlyMemoryPrompt != null) {
       systemPrompts.add(readOnlyMemoryPrompt);
     }

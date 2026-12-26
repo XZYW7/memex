@@ -1,15 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:memex/data/repositories/get_knowledge_insight_detail.dart';
+import 'package:memex/data/repositories/memex_router.dart';
 import 'package:memex/domain/models/card_model.dart';
 import 'package:memex/domain/models/insight_detail_model.dart';
 import 'package:memex/l10n/app_localizations.dart';
+import 'package:memex/l10n/pkm_processing_labels.dart';
 import 'package:memex/ui/core/widgets/lazy_markdown.dart';
 import 'package:memex/ui/insight/widgets/insight_detail_page.dart';
+import 'package:memex/ui/knowledge/widgets/knowledge_file_page.dart';
 import 'package:memex/utils/user_storage.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/bundled_test_fonts.dart';
+
+class _Router extends Fake implements MemexRouter {
+  final opened = <String>[];
+  @override
+  Future<Map<String, dynamic>> readPkmFile(String filePath) async {
+    opened.add(filePath);
+    return {'content': 'Walk notes'};
+  }
+}
 
 void main() {
   setUpAll(loadBundledTestFonts);
@@ -110,6 +123,40 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(lastCard.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a note-only insight opens its verified local source',
+      (tester) async {
+    final router = _Router();
+    await tester.pumpWidget(Provider<MemexRouter>.value(
+      value: router,
+      child: MaterialApp(
+        home: InsightDetailPage(
+          id: 'review',
+          detailLoader: (id) async => InsightDetailModel(
+            insight: InsightMetadataModel(
+              id: id,
+              title: 'Review',
+              icon: '',
+              type: 'default',
+            ),
+            content: 'Overview',
+            analysis: '',
+            relatedCards: const [],
+            relatedPkm: const ['Areas/Walking.md', 'Projects/Walking.md'],
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(UserStorage.l10n.insightSourceNotes), findsOneWidget);
+    expect(find.text(UserStorage.l10n.noRelatedRecords), findsNothing);
+    expect(find.text('Walking'), findsNWidgets(2));
+    expect(router.opened, isEmpty);
+    await tester.tap(find.text('Projects'));
+    await tester.pumpAndSettle();
+    expect(find.byType(KnowledgeFilePage), findsOneWidget);
+    expect(router.opened, ['Projects/Walking.md']);
   });
 
   testWidgets('shows friendly message for missing insight links',

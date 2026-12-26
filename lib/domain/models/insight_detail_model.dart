@@ -103,6 +103,10 @@ class InsightDetailModel {
   final String content;
   final String analysis; // HTML content
   final List<RelatedCardModel> relatedCards;
+
+  /// Device-local, validated links. Do not export them or trust an external
+  /// JSON payload to populate this navigation list.
+  final List<String> relatedPkm;
   final String? widgetType;
   final String? widgetTemplate;
   final Map<String, dynamic>? widgetData;
@@ -112,6 +116,7 @@ class InsightDetailModel {
     required this.content,
     required this.analysis,
     required this.relatedCards,
+    this.relatedPkm = const [],
     this.widgetType,
     this.widgetTemplate,
     this.widgetData,

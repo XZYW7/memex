@@ -3,6 +3,7 @@ import 'package:memex/domain/models/insight_detail_model.dart';
 import 'package:memex/utils/logger.dart';
 import 'package:memex/utils/user_storage.dart';
 import 'package:memex/data/services/file_system_service.dart';
+import 'package:memex/data/services/insight_sources.dart';
 import 'package:memex/data/services/card_renderer.dart';
 import 'package:memex/data/services/html_templates.dart';
 import 'package:memex/agent/skills/knowledge_insight/native_widgets.dart';
@@ -36,10 +37,19 @@ Future<InsightDetailModel> getKnowledgeInsightDetail(String insightId) async {
       throw Exception('User not logged in, cannot get insight detail');
     }
 
-    final cardData = await _readKnowledgeInsightCardById(userId, insightId);
+    final stored = await _readKnowledgeInsightCardById(userId, insightId);
 
-    if (cardData == null) {
+    if (stored == null) {
       throw KnowledgeInsightNotFoundException(insightId);
+    }
+
+    // Source paths are local navigation metadata, never template input.
+    // The flattened chart payload is also used in shared posters and chats.
+    final cardData = Map<String, dynamic>.of(stored);
+    final notes = await _relatedNotes(userId, cardData.remove('related_pkm'));
+    final data = cardData['data'];
+    if (data is Map && data.containsKey('related_pkm')) {
+      cardData['data'] = Map<String, dynamic>.from(data)..remove('related_pkm');
     }
 
     // Build InsightMetadataModel
@@ -162,6 +172,7 @@ Future<InsightDetailModel> getKnowledgeInsightDetail(String insightId) async {
       content: content,
       analysis: analysisHtml,
       relatedCards: relatedCards,
+      relatedPkm: notes,
       widgetType: widgetType,
       widgetTemplate: widgetTemplate,
       widgetData: mergedWidgetData,
@@ -169,6 +180,20 @@ Future<InsightDetailModel> getKnowledgeInsightDetail(String insightId) async {
   } catch (e) {
     _logger.severe('Failed to get knowledge insight detail $insightId: $e');
     rethrow;
+  }
+}
+
+Future<List<String>> _relatedNotes(String userId, Object? raw) async {
+  if (raw is! List || raw.isEmpty) return const [];
+  try {
+    final paths = raw.take(24).whereType<String>().toSet();
+    if (paths.isEmpty) return const [];
+    final notes = await validInsightNotes(_fileSystemService, userId, paths);
+    if (await UserStorage.getUserId() != userId) return const [];
+    return List.unmodifiable(notes);
+  } catch (_) {
+    // A missing or unavailable library should not hide the insight itself.
+    return const [];
   }
 }
 

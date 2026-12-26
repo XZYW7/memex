@@ -1089,6 +1089,7 @@ class MemexRouter {
             widgetData.addAll((card['data'] as Map).cast<String, dynamic>());
           }
           widgetData.remove('data');
+          widgetData.remove('related_pkm');
           widgetData = await replaceFsInData(widgetData, userId);
         }
 
