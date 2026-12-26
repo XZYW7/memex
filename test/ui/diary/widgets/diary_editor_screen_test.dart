@@ -43,6 +43,33 @@ void main() {
     await _tap(tester, find.text('open'));
   }
 
+  testWidgets('Android diary input allows composition without password flags',
+      (tester) async {
+    await open(tester);
+    await tester.showKeyboard(_find('body'));
+    final ime = tester.testTextInput;
+    final config = ime.setClientArgs!;
+    expect(config['inputType'], TextInputType.multiline.toJson());
+    expect(config['inputAction'], TextInputAction.newline.toString());
+    expect(config['obscureText'], isFalse);
+    expect(config['enableSuggestions'], isTrue);
+    expect(config['enableIMEPersonalizedLearning'], isFalse);
+
+    const composing = TextEditingValue(
+      text: '今天\ntian',
+      selection: TextSelection.collapsed(offset: 7),
+      composing: TextRange(start: 3, end: 7),
+    );
+    ime.updateEditingValue(composing);
+    await tester.pump();
+    expect(
+        tester.widget<TextField>(_find('body')).controller!.value, composing);
+    await tester.enterText(_find('body'), '今天\n天气很好');
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(router.stored?.text, '今天\n天气很好');
+    expect(router.requests, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('writes locally before setup, returns to the same unsent draft',
       (tester) async {
     tester.view.physicalSize = const Size(320, 640);

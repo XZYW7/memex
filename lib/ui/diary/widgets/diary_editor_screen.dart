@@ -317,8 +317,10 @@ class _DiaryEditorScreenState extends State<DiaryEditorScreen>
         controller: _body,
         keyboardType: TextInputType.multiline,
         textInputAction: TextInputAction.newline,
+        // Disabling suggestions makes Flutter Android mark even multiline
+        // text as a visible password. Request privacy separately from the IME.
+        enableSuggestions: true,
         enableIMEPersonalizedLearning: false,
-        enableSuggestions: false,
         minLines: 7,
         maxLines: 14,
         style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
