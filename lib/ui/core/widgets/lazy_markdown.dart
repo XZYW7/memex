@@ -19,11 +19,13 @@ class MarkdownSliver extends StatefulWidget {
     this.onTapLink,
     this.sizedImageBuilder,
     this.source = false,
+    this.renderBreakTags = false,
   });
 
   final String data;
   final MarkdownStyleSheet? styleSheet;
   final bool selectable, softLineBreak, source;
+  final bool renderBreakTags;
   final MarkdownTapLinkCallback? onTapLink;
   final MarkdownSizedImageBuilder? sizedImageBuilder;
 
@@ -46,7 +48,8 @@ class _MarkdownSliverState extends State<MarkdownSliver> {
   @override
   void didUpdateWidget(MarkdownSliver oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.data != widget.data) {
+    if (oldWidget.data != widget.data ||
+        oldWidget.renderBreakTags != widget.renderBreakTags) {
       _prepare();
     } else if (oldWidget.source && !widget.source) {
       _startParsing();
@@ -63,8 +66,11 @@ class _MarkdownSliverState extends State<MarkdownSliver> {
 
   void _startParsing() {
     if (!_long || widget.source || _work != null) return;
-    final work = _work =
-        compute(parseMarkdownBlocks, widget.data, debugLabel: 'Memex Markdown');
+    final work = _work = compute(
+      widget.renderBreakTags ? parseMarkdownWithBreakTags : parseMarkdownBlocks,
+      widget.data,
+      debugLabel: 'Memex Markdown',
+    );
     work.then((blocks) {
       if (mounted && _work == work) setState(() => _blocks = blocks);
     }, onError: (Object error) {
@@ -89,7 +95,9 @@ class _MarkdownSliverState extends State<MarkdownSliver> {
     if (!_long) {
       return SliverToBoxAdapter(
         child: MarkdownBody(
+          key: ValueKey(widget.renderBreakTags),
           data: widget.data,
+          extensionSet: widget.renderBreakTags ? markdownWithBreakTags : null,
           styleSheet: widget.styleSheet,
           selectable: widget.selectable,
           softLineBreak: widget.softLineBreak,

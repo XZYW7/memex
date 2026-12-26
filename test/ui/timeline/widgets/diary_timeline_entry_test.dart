@@ -128,6 +128,26 @@ void main() {
     expect(find.text('Preview'), findsNothing);
   });
 
+  testWidgets(
+      'a cached diary renders Notion breaks without changing its source',
+      (tester) async {
+    final feed = await show(
+        tester, _entry(shared: true, link: DiaryLinkState.linked, path: _path));
+    const source = '第一段。<br />第二段。<br/><BR>最后一段。\n原本的换行。';
+    feed.text = Future.value(source);
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已整理'), findsWidgets);
+    expect(find.text('第一段。\n第二段。\n\n最后一段。\n原本的换行。', findRichText: true),
+        findsWidgets);
+    expect(find.textContaining('<br', findRichText: true), findsNothing);
+    expect(tester.widget<MarkdownSliver>(find.byType(MarkdownSliver)).data,
+        source);
+    expect(feed.reads, 1);
+    expect(router.paths, isEmpty);
+  });
+
   testWidgets('legacy card action is separate from the diary reader',
       (tester) async {
     var opened = 0;
@@ -229,7 +249,8 @@ void main() {
   testWidgets('long entries lazily mount blocks and suppress external images',
       (tester) async {
     final feed = await show(tester, _entry());
-    feed.text = Future.value('![img](https://example.invalid/track)\n\n'
+    feed.text = Future.value('开头<br />接着写\n\n'
+        '![img](https://example.invalid/track)\n\n'
         '${'diary **paragraph**\n\n' * 1200}end of entry');
     await tester.tap(find.text('Preview'));
     await tester.pump();
@@ -241,6 +262,8 @@ void main() {
     }
     await tester.pump(const Duration(milliseconds: 400));
     expect(image, findsOneWidget);
+    expect(find.text('开头\n接着写', findRichText: true), findsWidgets);
+    expect(find.textContaining('<br', findRichText: true), findsNothing);
     expect(find.byType(MarkdownBody), findsNothing);
     expect(find.byType(Image), findsNothing);
     expect(

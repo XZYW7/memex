@@ -297,6 +297,7 @@ class _DiaryDocumentState extends State<_DiaryDocument> {
                 sliver: MarkdownSliver(
                   data: text,
                   softLineBreak: true,
+                  renderBreakTags: true,
                   sizedImageBuilder: _imagePlaceholder,
                   styleSheet: MarkdownStyleSheet(
                     p: const TextStyle(

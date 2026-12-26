@@ -14,12 +14,48 @@ bool needsLazyMarkdown(String text) {
   return true;
 }
 
+// Notion encodes paragraph-internal newlines as <br />. Parse just the bare
+// tag, never HTML in general. Unlike replacing text before parsing, this
+// preserves code, escapes, table cells, and literal list markers after a break.
+const _breakTag = r'<br[ \t]*/?>';
+
+class _BreakTagSyntax extends md.InlineSyntax {
+  _BreakTagSyntax()
+      : super(_breakTag, startCharacter: 0x3c, caseSensitive: false);
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    parser.addNode(md.Element.empty('br'));
+    return true;
+  }
+}
+
+// At the start of a block, a line containing only the tag would otherwise
+// start a raw HTML block and suppress inline parsing of the following lines.
+class _BreakParagraphSyntax extends md.ParagraphSyntax {
+  static final _line =
+      RegExp('^ {0,3}$_breakTag' r'[ \t]*$', caseSensitive: false);
+
+  @override
+  bool canParse(md.BlockParser parser) =>
+      _line.hasMatch(parser.current.content);
+}
+
+final markdownWithBreakTags = md.ExtensionSet(
+  [...md.ExtensionSet.gitHubFlavored.blockSyntaxes, _BreakParagraphSyntax()],
+  [_BreakTagSyntax(), ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes],
+);
+
+List<md.Node> parseMarkdownWithBreakTags(String source) =>
+    parseMarkdownBlocks(source, extensionSet: markdownWithBreakTags);
+
 /// Parse the complete document in the worker before any visual partitioning.
 /// Reference links, fences, inline emphasis and nested lists can span lines.
 /// Only parsed nodes cross the isolate boundary, never widgets or callbacks.
-List<md.Node> parseMarkdownBlocks(String source) {
+List<md.Node> parseMarkdownBlocks(String source,
+    {md.ExtensionSet? extensionSet}) {
   final document = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
+    extensionSet: extensionSet ?? md.ExtensionSet.gitHubFlavored,
     encodeHtml: false,
   );
   final nodes = document.parseLines(const LineSplitter().convert(source));

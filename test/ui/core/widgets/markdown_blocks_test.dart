@@ -27,6 +27,34 @@ void main() {
     expect(needsLazyMarkdown('- a\n' * 90), isTrue);
   });
 
+  test('Notion breaks are opt-in and preserve Markdown syntax and code', () {
+    const source = '段落<br />- 正文<br>**重点**<BR/># 文字\n\n'
+        '<br />\n下文<br />接着写\n\n'
+        r'`<br />` 和 \<br> 和 <br title="literal"> 和 <bravo>'
+        '\n\n~~~html\n<br/>\n~~~\n\n'
+        '| A | B |\n| --- | --- |\n| 上<br />下 | 内容 |';
+    expect(tags(parseMarkdownBlocks(source), 'br'), isEmpty);
+    final blocks = parseMarkdownWithBreakTags(source);
+    expect(tags(blocks, 'br'), hasLength(6));
+    expect(tags(blocks, 'strong').single.textContent, '重点');
+    expect(tags(blocks, 'ul'), isEmpty);
+    expect(tags(blocks, 'h1'), isEmpty);
+    expect(tags(blocks, 'code').map((n) => n.textContent.trim()),
+        ['<br />', '<br/>']);
+    expect(visibleText(blocks),
+        contains('<br /> 和 <br> 和 <br title="literal"> 和 <bravo>'));
+    expect(tags(blocks, 'td'), hasLength(2));
+    expect(tags(tags(blocks, 'td'), 'br'), hasLength(1));
+  });
+
+  test('long single-block entries retain every break across slices', () {
+    final source = '一行🌿<br />' * 1500;
+    final blocks = parseMarkdownWithBreakTags(source);
+    expect(blocks.length, greaterThan(20));
+    expect(tags(blocks, 'br'), hasLength(1500));
+    expect(visibleText(blocks), '一行🌿' * 1500);
+  });
+
   test('reference definitions, formatting and nested lists survive splitting',
       () {
     final bold = '小屋🌿' * 3000;
